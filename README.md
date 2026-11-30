@@ -23,14 +23,16 @@ docker run --rm -v "$PWD:/app" -w /app instrumentisto/flutter:3.38.9 \
 
 ## Demonstrate the workflow
 
-1. In **Teacher → Create assignment**, choose Written or Python, enter a question and reference, and add CLO criteria with points and evidence phrases.
-2. In **Student → Assignments**, open the assignment. For written work, type an answer or upload a PNG or JPEG and correct the transcription. For Python, enter the source, check syntax and run it. Add a reflection and submit.
-3. In **Teacher → Review queue**, inspect the answer, activity and draft. Adjust marks and feedback, then release the result.
-4. In **Student → My feedback**, check the submission receipt. The latest receipt is stored in the current browser. Save the receipt to view earlier feedback.
-5. Submit a second answer as a different demo student to see same-assignment phrase similarity. Use it as a review signal.
+1. Open **Teacher portal**, create an account, and create a class. Copy its join code.
+2. In **Teacher → Create assignment**, choose Written or Python, enter a question and reference, and add CLO criteria with points and evidence phrases. Assignments are published to the selected class.
+3. Sign out, open **Student portal**, and create a student account. Select **Join class** and enter the teacher's code. Repeat with another class code to join another class using the same account. Switch between joined classes using the **Class** menu.
+4. Open an assignment. For written work, type an answer or upload a PNG or JPEG and correct the transcription. For Python, enter the source, check syntax and run it. Add a reflection and submit.
+5. Sign back in as the teacher. In **Review queue**, inspect the answer, activity and draft. Adjust marks and feedback, then release the result.
+6. Sign in as the student and open **My feedback** for the selected class to check your submission status, receipt, and released marks.
+7. Submit an answer from a second student account in the same class to demonstrate same-assignment phrase similarity.
 
 ## Grading agent
 
 Set `OPENAI_API_KEY` in the server process to enable model-assisted drafts. Optionally set `OPENAI_MODEL` to choose a model that supports JSON responses. The configured API receives the question, answer, rubric, reference solution and student reflection. Configure it before using any real student data. The server keeps the key out of the browser. Without a working API, the app labels its rubric phrase-matching draft.
 
-This first milestone is a single-machine demo with a role switch and local JSON storage in `.assignment-data/`. It has no login or classroom access controls. Use fictitious data and keep the server on loopback. English OCR accuracy varies with handwriting and photo quality. Python runs in a restricted container without network or interactive input. Syntax errors include line numbers. Automated unit-test grading, document-level mistake annotations and external plagiarism search remain future work.
+This single-machine demo stores accounts, class memberships, assignments, and feedback locally in `.assignment-data/`. Demo records created before classroom accounts stay in that file and are outside the class-scoped portals. Use fictitious data and keep the server on loopback. English OCR accuracy varies with handwriting and photo quality. Python runs in a restricted container without network or interactive input. Syntax errors include line numbers. Automated unit-test grading, document-level mistake annotations and external plagiarism search remain future work.

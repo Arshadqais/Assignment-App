@@ -3,15 +3,20 @@
 import argparse
 import base64
 import binascii
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import threading
+import time
 import urllib.request
 from datetime import datetime, timezone
 from functools import partial
+from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from uuid import uuid4
@@ -21,6 +26,7 @@ DATA = ROOT / ".assignment-data" / "store.json"
 LOCK = threading.Lock()
 MAX_UPLOAD = 5 * 1024 * 1024
 PYTHON_IMAGE = "python:3.12-alpine"
+SESSION_SECONDS = 7 * 24 * 60 * 60
 RUN_SLOTS = threading.BoundedSemaphore(2)
 
 
@@ -118,7 +124,8 @@ def peer_overlap(submission, submissions):
         similarity(submission["answer"], peer["answer"])
         for peer in submissions
         if peer["assignment"] == submission["assignment"]
-        and peer["student"].casefold() != submission["student"].casefold()
+        and peer.get("student_id", peer["student"].casefold())
+        != submission.get("student_id", submission["student"].casefold())
     )
     return max(comparisons, key=lambda result: result["percent"], default=None)
 
@@ -167,9 +174,26 @@ def validate_grade(data, assignment):
 
 
 def read_store():
-    if DATA.exists():
-        return json.loads(DATA.read_text())
-    return {"assignments": [], "submissions": []}
+    store = json.loads(DATA.read_text()) if DATA.exists() else {}
+    for key in ("assignments", "submissions", "users", "classes", "memberships"):
+        store.setdefault(key, [])
+    store.setdefault("sessions", {})
+    return store
+
+
+def public_user(user):
+    return {key: user[key] for key in ("id", "name", "role")}
+
+
+def password_hash(password, salt):
+    return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
+
+
+def available_classes(store, user):
+    if user["role"] == "teacher":
+        return [c for c in store["classes"] if c["teacher"] == user["id"]]
+    joined = {m["class_id"] for m in store["memberships"] if m["student"] == user["id"]}
+    return [{"id": c["id"], "name": c["name"]} for c in store["classes"] if c["id"] in joined]
 
 
 def save_store(store):
@@ -180,7 +204,7 @@ def save_store(store):
 
 
 def student_assignment(assignment):
-    return {key: assignment[key] for key in ("id", "title", "kind", "prompt", "rubric")} | {
+    return {key: assignment[key] for key in ("id", "title", "kind", "prompt", "rubric", "class_id")} | {
         "rubric": [{key: row[key] for key in ("clo", "points")} for row in assignment["rubric"]]
     }
 
@@ -205,32 +229,96 @@ def ocr(data):
 
 
 class Handler(SimpleHTTPRequestHandler):
+    session_cookie = None
+
     def reply(self, data, status=200):
         content = json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
+        if self.session_cookie is not None:
+            self.send_header("Set-Cookie", self.session_cookie)
         self.end_headers()
         self.wfile.write(content)
 
+    def session_key(self):
+        cookies = SimpleCookie(self.headers.get("Cookie", ""))
+        token = cookies.get("assignment_session")
+        return hashlib.sha256(token.value.encode()).hexdigest() if token else None
+
+    def current_user(self, store):
+        session = store["sessions"].get(self.session_key())
+        if session and session["expires"] > time.time():
+            return next((u for u in store["users"] if u["id"] == session["user"]), None)
+        return None
+
+    def authenticate(self, store, data):
+        role = data.get("role")
+        if role not in ("teacher", "student"):
+            raise ValueError("Select the teacher or student portal.")
+        email = required(data, "email", 254).casefold()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise ValueError("Enter a valid email address.")
+        password = required(data, "password", 128, preserve=True)
+        user = next((u for u in store["users"] if u["email"] == email and u["role"] == role), None)
+        if self.path == "/api/register":
+            if user:
+                raise ValueError("An account already uses this email in this portal.")
+            if len(password) < 8:
+                raise ValueError("Use at least 8 characters for your password.")
+            salt = secrets.token_hex(16)
+            user = {
+                "id": uuid4().hex, "name": required(data, "name", 120), "email": email,
+                "role": role, "salt": salt, "password": password_hash(password, salt),
+            }
+            store["users"].append(user)
+        elif not user or not hmac.compare_digest(password_hash(password, user["salt"]), user["password"]):
+            raise ValueError("Email or password is incorrect for this portal.")
+        token = secrets.token_urlsafe(32)
+        now = time.time()
+        store["sessions"] = {key: item for key, item in store["sessions"].items()
+                             if item["expires"] > now and key != self.session_key()}
+        store["sessions"][hashlib.sha256(token.encode()).hexdigest()] = {
+            "user": user["id"], "expires": now + SESSION_SECONDS,
+        }
+        save_store(store)
+        self.session_cookie = f"assignment_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_SECONDS}"
+        return {"user": public_user(user)}
+
     def do_GET(self):
-        if self.path not in ("/api/teacher", "/api/student"):
+        if not self.path.startswith("/api/"):
             return super().do_GET()
         with LOCK:
             store = read_store()
-        if self.path == "/api/student":
-            store = {
-                "assignments": [student_assignment(a) for a in store["assignments"]],
-                "submissions": [],
-            }
+        user = self.current_user(store)
+        if self.path == "/api/session":
+            self.reply({"user": public_user(user) if user else None})
+            return
+        if not user:
+            self.reply({"error": "Please sign in."}, 401)
+            return
+        if self.path != "/api/workspace":
+            self.reply({"error": "Unknown API route."}, 404)
+            return
+        classes = available_classes(store, user)
+        class_ids = {c["id"] for c in classes}
+        assignments = [a for a in store["assignments"] if a.get("class_id") in class_ids]
+        assignment_ids = {a["id"] for a in assignments}
+        submissions = [s for s in store["submissions"] if s["assignment"] in assignment_ids]
+        if user["role"] == "teacher":
+            for submission in submissions:
+                submission["draft"]["similarity"] = peer_overlap(submission, submissions)
         else:
-            for submission in store["submissions"]:
-                submission["draft"]["similarity"] = peer_overlap(submission, store["submissions"])
-        self.reply(store)
+            assignments = [student_assignment(a) for a in assignments]
+            submissions = [{key: s[key] for key in ("id", "assignment", "title", "time", "released")}
+                           for s in submissions if s.get("student_id") == user["id"]]
+        self.reply({"classes": classes, "assignments": assignments, "submissions": submissions})
 
     def do_POST(self):
         try:
+            if self.headers.get_content_type() != "application/json":
+                raise ValueError("Expected an application/json request.")
             size = int(self.headers.get("Content-Length", 0))
             if not 0 < size <= 7 * 1024 * 1024:
                 raise ValueError("Request is empty or too large.")
@@ -238,26 +326,68 @@ class Handler(SimpleHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("Expected a JSON object.")
             self.reply(self.handle_post(data))
+        except PermissionError as error:
+            self.reply({"error": str(error)}, 403)
         except (ValueError, TypeError) as error:
             self.reply({"error": str(error)}, 400)
 
     def handle_post(self, data):
-        if self.path == "/api/ocr":
-            return ocr(data)
-        if self.path == "/api/run":
-            return run_python(required(data, "answer", preserve=True))
-        if self.path == "/api/check":
-            return {"diagnostic": syntax_issue(required(data, "answer", preserve=True))}
-        if self.path == "/api/submit":
-            return self.submit(data)
         with LOCK:
             store = read_store()
-            if self.path == "/api/feedback":
-                submission = next((s for s in store["submissions"] if s["id"] == data.get("receipt")), None)
-                if submission is None:
-                    raise ValueError("Submission receipt could not be found.")
-                return {"title": submission["title"], "released": submission["released"]}
+            if self.path in ("/api/register", "/api/login"):
+                return self.authenticate(store, data)
+            if self.path == "/api/logout":
+                if store["sessions"].pop(self.session_key(), None):
+                    save_store(store)
+                self.session_cookie = "assignment_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+                return {"ok": True}
+            user = self.current_user(store)
+        if not user:
+            raise PermissionError("Please sign in.")
+        if self.path in ("/api/ocr", "/api/run", "/api/check", "/api/submit", "/api/join-class"):
+            if user["role"] != "student":
+                raise PermissionError("This action requires a student account.")
+            if self.path == "/api/ocr":
+                return ocr(data)
+            if self.path == "/api/run":
+                return run_python(required(data, "answer", preserve=True))
+            if self.path == "/api/check":
+                return {"diagnostic": syntax_issue(required(data, "answer", preserve=True))}
+            if self.path == "/api/submit":
+                return self.submit(data, user)
+            code = required(data, "code", 12).upper()
+            with LOCK:
+                store = read_store()
+                classroom = next((c for c in store["classes"] if c["code"] == code), None)
+                if not classroom:
+                    raise ValueError("Class code could not be found.")
+                membership = {"class_id": classroom["id"], "student": user["id"]}
+                if membership not in store["memberships"]:
+                    store["memberships"].append(membership)
+                    save_store(store)
+            return {"id": classroom["id"]}
+
+        if user["role"] != "teacher":
+            raise PermissionError("This action requires a teacher account.")
+        with LOCK:
+            store = read_store()
+            class_ids = {c["id"] for c in available_classes(store, user)}
+            if self.path == "/api/create-class":
+                codes = {c["code"] for c in store["classes"]}
+                alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+                while True:
+                    code = "".join(secrets.choice(alphabet) for _ in range(7))
+                    if code not in codes:
+                        break
+                classroom = {"id": uuid4().hex, "name": required(data, "name", 120),
+                             "code": code, "teacher": user["id"]}
+                store["classes"].append(classroom)
+                save_store(store)
+                return {"id": classroom["id"]}
             if self.path == "/api/publish":
+                class_id = required(data, "class_id", 64)
+                if class_id not in class_ids:
+                    raise PermissionError("Select a class you teach.")
                 kind = data.get("kind")
                 if kind not in ("Python", "Written"):
                     raise ValueError("Choose an assignment type.")
@@ -272,7 +402,7 @@ class Handler(SimpleHTTPRequestHandler):
                     if not words(evidence):
                         raise ValueError("Enter at least one evidence phrase per CLO.")
                 store["assignments"].append({
-                    "id": uuid4().hex, "kind": kind, "rubric": rubric,
+                    "id": uuid4().hex, "kind": kind, "rubric": rubric, "class_id": class_id,
                     "title": required(data, "title", 120),
                     "prompt": required(data, "prompt"),
                     "reference": required(data, "reference"),
@@ -282,6 +412,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if submission is None:
                     raise ValueError("Submission could not be found.")
                 assignment = next(a for a in store["assignments"] if a["id"] == submission["assignment"])
+                if assignment.get("class_id") not in class_ids:
+                    raise PermissionError("This submission belongs to another class.")
                 submission["released"] = {
                     "scores": validate_grade(data, assignment),
                     "feedback": required(data, "feedback", 4000),
@@ -292,12 +424,13 @@ class Handler(SimpleHTTPRequestHandler):
             save_store(store)
         return {"ok": True}
 
-    def submit(self, data):
+    def submit(self, data, user):
         with LOCK:
             store = read_store()
         assignment = next((a for a in store["assignments"] if a["id"] == data.get("assignment")), None)
-        if assignment is None:
-            raise ValueError("Select a published assignment.")
+        class_ids = {c["id"] for c in available_classes(store, user)}
+        if assignment is None or assignment.get("class_id") not in class_ids:
+            raise PermissionError("Select an assignment from a class you joined.")
         events = data.get("events", [])
         if not isinstance(events, list) or len(events) > 100 or any(
             not isinstance(event, str) or len(event) > 120 for event in events
@@ -305,7 +438,7 @@ class Handler(SimpleHTTPRequestHandler):
             raise ValueError("Invalid activity log.")
         submission = {
             "id": uuid4().hex, "assignment": assignment["id"], "title": assignment["title"],
-            "student": required(data, "student", 120), "answer": required(data, "answer", preserve=True),
+            "student": user["name"], "student_id": user["id"], "answer": required(data, "answer", preserve=True),
             "reflection": required(data, "reflection", 2000), "events": events,
             "time": datetime.now(timezone.utc).isoformat(), "released": None,
         }

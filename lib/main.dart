@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:js_interop';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:web/web.dart' as web;
 
@@ -26,9 +27,9 @@ Future<Json> api(String route, [Json? body]) async {
 List<Json> rows(Object? value) => List<Json>.from(value as List);
 
 const ink = Color(0xff182630);
-const accent = Color(0xff146a59);
+const accent = Color(0xff08724f);
 const muted = Color(0xff52636b);
-const canvas = Color(0xfff3f5f1);
+const canvas = Color(0xfff5f8f8);
 const stroke = Color(0xffdce4de);
 
 void main() => runApp(const AssignmentApp());
@@ -59,51 +60,92 @@ class AssignmentApp extends StatelessWidget {
 
 class Studio extends StatefulWidget {
   const Studio({super.key});
+
   @override
   State<Studio> createState() => _StudioState();
 }
 
 class _StudioState extends State<Studio> {
-  bool teacher = true;
-  bool busy = false;
-  int tab = 0;
+  Json? user;
   Json? data;
-  String? error;
+  String? portal;
+  String? classroom;
   String? selected;
+  String? error;
+  int tab = 0;
+  bool restoring = true;
+  bool busy = false;
+  int request = 0;
+
+  bool get teacher => user?['role'] == 'teacher';
 
   @override
   void initState() {
     super.initState();
-    refresh();
+    restore();
   }
 
-  Future<void> refresh() async {
-    final role = teacher;
+  Future<void> restore() async {
+    try {
+      final session = await api('session');
+      if (mounted && session['user'] != null) {
+        await signedIn(session['user'] as Json);
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    } finally {
+      if (mounted) setState(() => restoring = false);
+    }
+  }
+
+  Future<void> signedIn(Json account) async {
+    setState(() {
+      user = account;
+      error = null;
+    });
+    await refresh();
+  }
+
+  Future<void> signOut() async {
+    try {
+      await api('logout', {});
+      if (!mounted) return;
+      request++;
+      setState(() {
+        user = data = null;
+        portal = classroom = selected = error = null;
+        tab = 0;
+        busy = false;
+      });
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    }
+  }
+
+  Future<void> refresh({String? selectClass}) async {
+    final current = ++request;
     setState(() {
       busy = true;
       error = null;
     });
     try {
-      final result = await api(role ? 'teacher' : 'student');
-      if (mounted && role == teacher) setState(() => data = result);
+      final result = await api('workspace');
+      if (!mounted || request != current) return;
+      final classes = rows(result['classes']);
+      final wanted = selectClass ?? classroom;
+      setState(() {
+        data = result;
+        classroom = classes.any((c) => c['id'] == wanted)
+            ? wanted
+            : classes.firstOrNull?['id'] as String?;
+      });
     } catch (e) {
-      if (mounted && role == teacher) {
+      if (mounted && request == current) {
         setState(() => error = e.toString().replaceFirst('Exception: ', ''));
       }
     } finally {
-      if (mounted && role == teacher) setState(() => busy = false);
+      if (mounted && request == current) setState(() => busy = false);
     }
-  }
-
-  void switchRole(bool value) {
-    if (teacher == value) return;
-    setState(() {
-      teacher = value;
-      selected = null;
-      tab = 0;
-      data = null;
-    });
-    refresh();
   }
 
   Future<void> done(String message, {int? nextTab}) async {
@@ -118,188 +160,351 @@ class _StudioState extends State<Studio> {
     await refresh();
   }
 
+  void openClassDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (context) => ClassDialog(
+        teacher: teacher,
+        onSaved: (id) {
+          setState(() {
+            tab = 0;
+            selected = null;
+          });
+          return refresh(selectClass: id);
+        },
+      ),
+    );
+  }
+
+  Widget portalTile(String role, IconData icon, String description) => Card(
+    color: role == 'student' ? const Color(0xffe9f7f3) : Colors.white,
+    elevation: 0,
+    shape: RoundedRectangleBorder(
+      side: const BorderSide(color: stroke),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+      leading: Icon(icon, color: accent, size: 36),
+      title: Text(
+        role == 'student' ? 'Student portal' : 'Teacher portal',
+        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 19),
+      ),
+      subtitle: Text(description),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => setState(() => portal = role),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
-    final assignments = rows(data?['assignments'] ?? []);
-    final submissions = rows(data?['submissions'] ?? []);
-    final choices = teacher
-        ? ['Assignments', 'Create assignment', 'Review queue']
-        : ['Assignments', 'My feedback'];
+    final classes = rows(data?['classes'] ?? []);
+    final currentClass = classes.where((c) => c['id'] == classroom).firstOrNull;
+    final assignments = rows(
+      data?['assignments'] ?? [],
+    ).where((a) => a['class_id'] == classroom).toList();
+    final assignmentIds = assignments.map((a) => a['id']).toSet();
+    final submissions = rows(
+      data?['submissions'] ?? [],
+    ).where((s) => assignmentIds.contains(s['assignment'])).toList();
+    final assignment = assignments
+        .where((a) => a['id'] == selected)
+        .firstOrNull;
+    final submission = submissions
+        .where((s) => s['id'] == selected)
+        .firstOrNull;
+    final labels = teacher
+        ? const ['Assignments', 'Create assignment', 'Review queue']
+        : const ['Assignments', 'My feedback'];
+    final icons = teacher
+        ? const [
+            Icons.assignment_outlined,
+            Icons.add_circle_outline,
+            Icons.fact_check_outlined,
+          ]
+        : const [Icons.assignment_outlined, Icons.chat_bubble_outline];
+
     return Scaffold(
-      body: Column(
-        children: [
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-            child: Row(
-              children: [
-                const CircleAvatar(
-                  backgroundColor: accent,
-                  foregroundColor: Colors.white,
-                  child: Icon(Icons.school_outlined),
-                ),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Text(
-                    'Assignment Studio',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                  ),
-                ),
-                SegmentedButton<bool>(
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(value: true, label: Text('Teacher')),
-                    ButtonSegment(value: false, label: Text('Student')),
-                  ],
-                  selected: {teacher},
-                  onSelectionChanged: (selection) =>
-                      switchRole(selection.first),
-                ),
-              ],
+      appBar: AppBar(
+        foregroundColor: Colors.white,
+        backgroundColor: const Color(0xff075b4f),
+        flexibleSpace: const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [Color(0xff00574e), Color(0xff137c55)],
             ),
           ),
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: refresh,
+        ),
+        leading: selected != null || (user == null && portal != null)
+            ? BackButton(
+                onPressed: () => setState(() {
+                  selected = null;
+                  if (user == null) portal = null;
+                }),
+              )
+            : const Icon(Icons.school_outlined),
+        title: const Text(
+          'Assignment Studio',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        actions: [
+          if (user != null)
+            PopupMenuButton<String>(
+              tooltip: 'Account',
+              icon: const Icon(Icons.account_circle_outlined),
+              onSelected: (_) => signOut(),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  enabled: false,
+                  child: Text(user!['name'] as String),
+                ),
+                const PopupMenuItem(value: 'logout', child: Text('Sign out')),
+              ],
+            ),
+        ],
+      ),
+      bottomNavigationBar: user == null
+          ? null
+          : BottomNavigationBar(
+              currentIndex: tab,
+              selectedItemColor: accent,
+              onTap: (index) => setState(() {
+                tab = index;
+                selected = null;
+              }),
+              items: [
+                for (final (index, label) in labels.indexed)
+                  BottomNavigationBarItem(
+                    icon: Icon(icons[index]),
+                    label: label,
+                  ),
+              ],
+            ),
+      body: restoring
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: user == null ? () async {} : refresh,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 22,
-                  vertical: 28,
-                ),
+                padding: const EdgeInsets.fromLTRB(16, 18, 16, 26),
                 children: [
                   Center(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1050),
+                      constraints: BoxConstraints(
+                        maxWidth: user == null ? 540 : 760,
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          HeroPanel(
-                            teacher: teacher,
-                            count: assignments.length,
-                          ),
-                          const SizedBox(height: 20),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              for (var i = 0; i < choices.length; i++)
-                                ChoiceChip(
-                                  label: Text(choices[i]),
-                                  selected: i == tab,
-                                  onSelected: (_) => setState(() {
-                                    tab = i;
-                                    selected = null;
-                                  }),
+                          if (error != null) Panel(child: Text(error!)),
+                          if (user == null) ...[
+                            if (portal == null) ...[
+                              const StudioBanner(
+                                heading: 'Welcome to\nAssignment Studio',
+                                caption:
+                                    'A classroom assessment platform\nfor programming and written tasks.',
+                                welcome: true,
+                              ),
+                              const SizedBox(height: 12),
+                              portalTile(
+                                'student',
+                                Icons.person_outline,
+                                'View assignments, submit your work, and check feedback.',
+                              ),
+                              portalTile(
+                                'teacher',
+                                Icons.groups_outlined,
+                                'Create classes and assignments, review work, and release feedback.',
+                              ),
+                            ] else
+                              AuthForm(
+                                key: ValueKey(portal),
+                                role: portal!,
+                                onSignedIn: signedIn,
+                              ),
+                          ] else ...[
+                            if (selected == null) ...[
+                              StudioBanner(
+                                heading: 'Hi, ${user!['name']}',
+                                caption: currentClass == null
+                                    ? (teacher
+                                          ? 'Teacher portal'
+                                          : 'Student portal')
+                                    : 'Class: ${currentClass['name']}',
+                              ),
+                              const SizedBox(height: 12),
+                              Panel(
+                                child: Wrap(
+                                  spacing: 12,
+                                  runSpacing: 10,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    if (classes.isNotEmpty)
+                                      SizedBox(
+                                        width: 250,
+                                        child: DropdownButtonFormField<String>(
+                                          key: ValueKey(classroom),
+                                          initialValue: classroom,
+                                          isExpanded: true,
+                                          decoration: const InputDecoration(
+                                            labelText: 'Class',
+                                          ),
+                                          items: [
+                                            for (final c in classes)
+                                              DropdownMenuItem(
+                                                value: c['id'] as String,
+                                                child: Text(
+                                                  c['name'] as String,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                          ],
+                                          onChanged: (id) => setState(() {
+                                            classroom = id;
+                                            selected = null;
+                                          }),
+                                        ),
+                                      ),
+                                    if (teacher && currentClass != null)
+                                      OutlinedButton.icon(
+                                        icon: const Icon(Icons.copy, size: 18),
+                                        label: Text(
+                                          'Code: ${currentClass['code']}',
+                                        ),
+                                        onPressed: () async {
+                                          await Clipboard.setData(
+                                            ClipboardData(
+                                              text:
+                                                  currentClass['code']
+                                                      as String,
+                                            ),
+                                          );
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(
+                                              context,
+                                            ).showSnackBar(
+                                              const SnackBar(
+                                                content: Text(
+                                                  'Class code copied.',
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                        },
+                                      ),
+                                    FilledButton.icon(
+                                      icon: const Icon(Icons.add),
+                                      label: Text(
+                                        teacher ? 'Create class' : 'Join class',
+                                      ),
+                                      onPressed: openClassDialog,
+                                    ),
+                                  ],
                                 ),
-                              IconButton(
-                                tooltip: 'Refresh',
-                                onPressed: busy ? null : refresh,
-                                icon: const Icon(Icons.refresh),
                               ),
                             ],
-                          ),
-                          const SizedBox(height: 16),
-                          if (busy) const LinearProgressIndicator(),
-                          if (error != null) Panel(child: Text(error!)),
-                          if (teacher && tab == 1)
-                            PublishForm(
-                              onSaved: () =>
-                                  done('Assignment published.', nextTab: 0),
-                            ),
-                          if (teacher && tab == 2)
-                            if (selected == null)
-                              if (submissions.isEmpty)
-                                const Panel(
-                                  child: Text(
-                                    'Student submissions will appear here.',
-                                  ),
-                                )
-                              else
-                                for (final submission in submissions.reversed)
-                                  Panel(
-                                    child: ListTile(
-                                      contentPadding: EdgeInsets.zero,
-                                      title: Text(
-                                        submission['title'] as String,
-                                      ),
-                                      subtitle: Text(
-                                        '${submission['student']} · ${submission['released'] == null ? 'Needs review' : 'Released'}',
-                                      ),
-                                      trailing: const Icon(Icons.chevron_right),
-                                      onTap: () => setState(
-                                        () => selected =
-                                            submission['id'] as String,
-                                      ),
-                                    ),
-                                  )
-                            else
-                              ReviewForm(
-                                key: ValueKey(selected),
-                                submission: submissions.firstWhere(
-                                  (s) => s['id'] == selected,
-                                ),
-                                assignment: assignments.firstWhere(
-                                  (a) =>
-                                      a['id'] ==
-                                      submissions.firstWhere(
-                                        (s) => s['id'] == selected,
-                                      )['assignment'],
-                                ),
-                                onSaved: () => done('Feedback released.'),
-                              ),
-                          if (!teacher && tab == 1) const FeedbackLookup(),
-                          if (tab == 0)
-                            if (!teacher && selected != null)
-                              SubmissionForm(
-                                key: ValueKey(selected),
-                                assignment: assignments.firstWhere(
-                                  (a) => a['id'] == selected,
-                                ),
-                                onSaved: () => done(
-                                  'Submitted for teacher review.',
-                                  nextTab: 1,
-                                ),
-                              )
-                            else if (data != null && assignments.isEmpty)
+                            if (busy) const LinearProgressIndicator(),
+                            if (classroom == null && !busy)
                               Panel(
                                 child: Text(
                                   teacher
-                                      ? 'Create an assignment to get started.'
-                                      : 'Your teacher has not published any assignments yet.',
+                                      ? 'Create a class to publish your first assignment.'
+                                      : 'Enter the class code from your teacher to see assignments.',
                                 ),
-                              )
-                            else
-                              for (final assignment in assignments.reversed)
-                                Panel(
-                                  child: ListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    leading: Icon(
-                                      assignment['kind'] == 'Python'
-                                          ? Icons.code
-                                          : Icons.description_outlined,
-                                      color: accent,
+                              ),
+                            if (classroom != null && tab == 0)
+                              if (assignment != null && !teacher)
+                                SubmissionForm(
+                                  key: ValueKey(assignment['id']),
+                                  assignment: assignment,
+                                  onSaved: () => done(
+                                    'Submitted for teacher review.',
+                                    nextTab: 1,
+                                  ),
+                                )
+                              else ...[
+                                title(
+                                  teacher
+                                      ? 'Class assignments'
+                                      : 'My assignments',
+                                ),
+                                if (assignments.isEmpty)
+                                  const Panel(
+                                    child: Text(
+                                      'No assignments have been published in this class.',
                                     ),
-                                    title: Text(
-                                      assignment['title'] as String,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    subtitle: Text(
-                                      '${assignment['kind']} · ${rows(assignment['rubric']).length} CLO criteria',
-                                    ),
-                                    trailing: teacher
-                                        ? null
-                                        : const Icon(Icons.arrow_forward),
+                                  ),
+                                for (final row in assignments.reversed)
+                                  assignmentTile(
+                                    row,
+                                    status: teacher
+                                        ? 'Published'
+                                        : submissions.any(
+                                            (s) => s['assignment'] == row['id'],
+                                          )
+                                        ? 'Submitted'
+                                        : 'Open',
                                     onTap: teacher
                                         ? null
                                         : () => setState(
-                                            () => selected =
-                                                assignment['id'] as String,
+                                            () =>
+                                                selected = row['id'] as String,
                                           ),
                                   ),
-                                ),
+                              ],
+                            if (classroom != null && teacher && tab == 1)
+                              PublishForm(
+                                key: ValueKey(classroom),
+                                classroom: classroom!,
+                                onSaved: () =>
+                                    done('Assignment published.', nextTab: 0),
+                              ),
+                            if (classroom != null && teacher && tab == 2)
+                              if (submission != null)
+                                ReviewForm(
+                                  key: ValueKey(submission['id']),
+                                  submission: submission,
+                                  assignment: assignments.firstWhere(
+                                    (a) => a['id'] == submission['assignment'],
+                                  ),
+                                  onSaved: () => done('Feedback released.'),
+                                )
+                              else ...[
+                                title('Review queue'),
+                                if (submissions.isEmpty)
+                                  const Panel(
+                                    child: Text(
+                                      'Student submissions will appear here.',
+                                    ),
+                                  ),
+                                for (final row in submissions.reversed)
+                                  Panel(
+                                    child: ListTile(
+                                      contentPadding: EdgeInsets.zero,
+                                      leading: const Icon(
+                                        Icons.assignment_outlined,
+                                        color: accent,
+                                      ),
+                                      title: Text(row['title'] as String),
+                                      subtitle: Text(
+                                        '${row['student']} · ${row['released'] == null ? 'Needs review' : 'Released'}',
+                                      ),
+                                      trailing: const Icon(Icons.chevron_right),
+                                      onTap: () => setState(
+                                        () => selected = row['id'] as String,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            if (classroom != null && !teacher && tab == 1)
+                              FeedbackView(
+                                key: ValueKey(classroom),
+                                submissions: submissions,
+                                selected: submission,
+                                onSelect: (id) => setState(() => selected = id),
+                              ),
+                          ],
                         ],
                       ),
                     ),
@@ -307,53 +512,307 @@ class _StudioState extends State<Studio> {
                 ],
               ),
             ),
-          ),
-        ],
-      ),
     );
   }
 }
 
-class HeroPanel extends StatelessWidget {
-  const HeroPanel({super.key, required this.teacher, required this.count});
-  final bool teacher;
-  final int count;
+Widget assignmentTile(
+  Json assignment, {
+  required String status,
+  VoidCallback? onTap,
+}) => Panel(
+  child: ListTile(
+    dense: true,
+    contentPadding: EdgeInsets.zero,
+    leading: Icon(
+      assignment['kind'] == 'Python' ? Icons.code : Icons.description_outlined,
+      color: accent,
+    ),
+    title: Text(
+      assignment['title'] as String,
+      style: const TextStyle(fontWeight: FontWeight.w800),
+    ),
+    subtitle: Text(
+      rows(assignment['rubric']).map((row) => row['clo']).join(', '),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    ),
+    trailing: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        StatusPill(status),
+        if (onTap != null) const Icon(Icons.chevron_right),
+      ],
+    ),
+    onTap: onTap,
+  ),
+);
+
+class StatusPill extends StatelessWidget {
+  const StatusPill(this.label, {super.key, this.pending = false});
+  final String label;
+  final bool pending;
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(28),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
     decoration: BoxDecoration(
-      color: const Color(0xff163b35),
-      borderRadius: BorderRadius.circular(22),
+      color: pending ? const Color(0xffffecac) : const Color(0xffcef2de),
+      borderRadius: BorderRadius.circular(24),
     ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    child: Text(
+      label,
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: pending ? ink : const Color(0xff075b36),
+      ),
+    ),
+  );
+}
+
+class StudioBanner extends StatelessWidget {
+  const StudioBanner({
+    super.key,
+    required this.heading,
+    required this.caption,
+    this.welcome = false,
+  });
+  final String heading;
+  final String caption;
+  final bool welcome;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(14),
+    child: Stack(
       children: [
-        Text(
-          teacher ? 'TEACHER WORKSPACE' : 'STUDENT WORKSPACE',
-          style: const TextStyle(
-            color: Color(0xffa4d8bd),
-            letterSpacing: 2,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
+        Positioned.fill(child: CustomPaint(painter: BannerPaint())),
+        Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: 22,
+            vertical: welcome ? 34 : 20,
           ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          teacher ? 'Classroom assessment' : 'Your assignments',
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 34,
-            fontWeight: FontWeight.w800,
+          child: Column(
+            crossAxisAlignment: welcome
+                ? CrossAxisAlignment.center
+                : CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: double.infinity,
+                child: Text(
+                  heading,
+                  textAlign: welcome ? TextAlign.center : TextAlign.start,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: welcome ? 34 : 24,
+                    height: 1.05,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                caption,
+                textAlign: welcome ? TextAlign.center : TextAlign.start,
+                style: const TextStyle(color: Colors.white, fontSize: 15),
+              ),
+            ],
           ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          '$count published · Local demonstration',
-          style: const TextStyle(color: Color(0xffcfddd6)),
         ),
       ],
     ),
+  );
+}
+
+class BannerPaint extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xff006256), Color(0xff17945e), Color(0xff41be83)],
+        ).createShader(rect),
+    );
+    final wave = Path()
+      ..moveTo(0, size.height * .88)
+      ..cubicTo(
+        size.width * .30,
+        size.height * .60,
+        size.width * .65,
+        size.height * 1.12,
+        size.width,
+        size.height * .61,
+      )
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(wave, Paint()..color = const Color(0x307ef1bd));
+  }
+
+  @override
+  bool shouldRepaint(covariant BannerPaint oldDelegate) => false;
+}
+
+class AuthForm extends StatefulWidget {
+  const AuthForm({super.key, required this.role, required this.onSignedIn});
+  final String role;
+  final Future<void> Function(Json) onSignedIn;
+
+  @override
+  State<AuthForm> createState() => _AuthFormState();
+}
+
+class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
+  final name = TextEditingController();
+  final email = TextEditingController();
+  final password = TextEditingController();
+  bool register = false;
+
+  @override
+  void dispose() {
+    for (final controller in [name, email, password]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> submit() => run(() async {
+    final response = await api(register ? 'register' : 'login', {
+      'role': widget.role,
+      'email': email.text.trim(),
+      'password': password.text,
+      if (register) 'name': name.text,
+    });
+    if (mounted) await widget.onSignedIn(response['user'] as Json);
+  });
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      StudioBanner(
+        heading: widget.role == 'teacher' ? 'Teacher portal' : 'Student portal',
+        caption: register
+            ? 'Create your Assignment Studio account.'
+            : 'Sign in to your Assignment Studio account.',
+      ),
+      const SizedBox(height: 12),
+      Panel(
+        child: AutofillGroup(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: false, label: Text('Sign in')),
+                  ButtonSegment(value: true, label: Text('Create account')),
+                ],
+                selected: {register},
+                onSelectionChanged: pending
+                    ? null
+                    : (values) => setState(() {
+                        register = values.single;
+                        issue = null;
+                      }),
+              ),
+              const SizedBox(height: 16),
+              if (register) field('Full name', name),
+              TextField(
+                controller: email,
+                keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.email],
+                decoration: const InputDecoration(labelText: 'Email address'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: password,
+                obscureText: true,
+                autofillHints: [
+                  register ? AutofillHints.newPassword : AutofillHints.password,
+                ],
+                decoration: InputDecoration(
+                  labelText: 'Password',
+                  helperText: register ? 'At least 8 characters' : null,
+                ),
+                onSubmitted: pending ? null : (_) => submit(),
+              ),
+              const SizedBox(height: 12),
+              status(),
+              FilledButton(
+                onPressed: pending ? null : submit,
+                child: Text(register ? 'Create account' : 'Sign in'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+class ClassDialog extends StatefulWidget {
+  const ClassDialog({super.key, required this.teacher, required this.onSaved});
+  final bool teacher;
+  final Future<void> Function(String) onSaved;
+
+  @override
+  State<ClassDialog> createState() => _ClassDialogState();
+}
+
+class _ClassDialogState extends State<ClassDialog>
+    with RequestState<ClassDialog> {
+  final input = TextEditingController();
+
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  Future<void> submit() => run(() async {
+    final result = await api(widget.teacher ? 'create-class' : 'join-class', {
+      widget.teacher ? 'name' : 'code': input.text.trim(),
+    });
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    await widget.onSaved(result['id'] as String);
+  });
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.teacher ? 'Create a class' : 'Join a class'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: input,
+          autofocus: true,
+          textCapitalization: widget.teacher
+              ? TextCapitalization.words
+              : TextCapitalization.characters,
+          decoration: InputDecoration(
+            labelText: widget.teacher ? 'Class name' : 'Class code',
+          ),
+          onSubmitted: pending ? null : (_) => submit(),
+        ),
+        status(),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: pending ? null : () => Navigator.of(context).pop(),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: pending ? null : submit,
+        child: Text(widget.teacher ? 'Create class' : 'Join class'),
+      ),
+    ],
   );
 }
 
@@ -364,7 +823,7 @@ class Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     margin: const EdgeInsets.only(bottom: 12),
-    padding: const EdgeInsets.all(20),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
     decoration: BoxDecoration(
       color: Colors.white,
       border: Border.all(color: stroke),
@@ -453,7 +912,12 @@ class CriterionFields {
 }
 
 class PublishForm extends StatefulWidget {
-  const PublishForm({super.key, required this.onSaved});
+  const PublishForm({
+    super.key,
+    required this.classroom,
+    required this.onSaved,
+  });
+  final String classroom;
   final Future<void> Function() onSaved;
   @override
   State<PublishForm> createState() => _PublishFormState();
@@ -524,6 +988,7 @@ class _PublishFormState extends State<PublishForm>
                   ? null
                   : () => run(() async {
                       await api('publish', {
+                        'class_id': widget.classroom,
                         'title': name.text,
                         'prompt': prompt.text,
                         'reference': reference.text,
@@ -555,16 +1020,18 @@ class SubmissionForm extends StatefulWidget {
 
 class _SubmissionFormState extends State<SubmissionForm>
     with RequestState<SubmissionForm> {
-  final student = TextEditingController();
   final answer = TextEditingController();
   final reflection = TextEditingController();
   final events = <String>[];
   String? diagnostic;
   String? revision;
+  Uint8List? photo;
+  bool codePassed = false;
+  bool instructions = false;
 
   @override
   void dispose() {
-    for (final field in [student, answer, reflection]) {
+    for (final field in [answer, reflection]) {
       field.dispose();
     }
     super.dispose();
@@ -595,6 +1062,7 @@ class _SubmissionFormState extends State<SubmissionForm>
           throw Exception(
             'No text was read. Type the answer or try a clearer image.',
           );
+        photo = bytes;
         answer.text = answer.text.trim().isEmpty
             ? text
             : '${answer.text}\n$text';
@@ -612,124 +1080,153 @@ class _SubmissionFormState extends State<SubmissionForm>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           title(widget.assignment['title'] as String),
-          SelectableText(widget.assignment['prompt'] as String),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final row in rows(widget.assignment['rubric']))
-                Chip(label: Text('${row['clo']} · ${row['points']} pts')),
-            ],
+          Text(
+            rows(
+              widget.assignment['rubric'],
+            ).map((row) => row['clo']).join(' · '),
           ),
           const SizedBox(height: 12),
-          field('Student name', student),
-          field(
-            coding
-                ? 'Python source'
-                : 'Written answer or corrected transcription',
-            answer,
-            lines: 9,
-            code: coding,
-          ),
-          Wrap(
-            spacing: 8,
-            children: [
-              if (coding)
-                OutlinedButton.icon(
-                  onPressed: pending
-                      ? null
-                      : () => run(() async {
-                          final result = await api('check', {
-                            'answer': answer.text,
-                          });
-                          if (!mounted) return;
-                          diagnostic =
-                              result['diagnostic'] as String? ??
-                              'Python syntax check passed.';
-                          record('Python syntax checked');
-                        }),
-                  icon: const Icon(Icons.rule),
-                  label: const Text('Check syntax'),
-                )
-              else
-                OutlinedButton.icon(
-                  onPressed: pending ? null : pickImage,
-                  icon: const Icon(Icons.document_scanner_outlined),
-                  label: const Text('Upload photo for OCR'),
-                ),
-              if (coding)
-                OutlinedButton.icon(
-                  onPressed: pending
-                      ? null
-                      : () => run(() async {
-                          final result = await api('run', {
-                            'answer': answer.text,
-                          });
-                          if (!mounted) return;
-                          diagnostic = result['output'] as String;
-                          record(
-                            result['ok'] == true
-                                ? 'Python run completed'
-                                : 'Python run failed',
-                          );
-                        }),
-                  icon: const Icon(Icons.play_arrow),
-                  label: const Text('Run Python'),
-                ),
-              OutlinedButton(
-                onPressed: pending
-                    ? null
-                    : () {
-                        if (answer.text.trim().isEmpty ||
-                            revision == answer.text)
-                          return;
-                        revision = answer.text;
-                        record('Revision saved');
-                      },
-                child: const Text('Record revision'),
+          SegmentedButton<bool>(
+            segments: [
+              ButtonSegment(
+                value: false,
+                label: Text(coding ? 'Submit code' : 'Your answer'),
               ),
+              const ButtonSegment(value: true, label: Text('Instructions')),
             ],
+            selected: {instructions},
+            onSelectionChanged: (values) =>
+                setState(() => instructions = values.single),
           ),
-          if (diagnostic != null)
+          const SizedBox(height: 14),
+          if (instructions)
+            SelectableText(widget.assignment['prompt'] as String)
+          else ...[
+            field(
+              coding
+                  ? 'Python source'
+                  : 'Written answer or corrected transcription',
+              answer,
+              lines: 9,
+              code: coding,
+            ),
+            Wrap(
+              spacing: 8,
+              children: [
+                if (coding)
+                  OutlinedButton.icon(
+                    onPressed: pending
+                        ? null
+                        : () => run(() async {
+                            final result = await api('check', {
+                              'answer': answer.text,
+                            });
+                            if (!mounted) return;
+                            codePassed = result['diagnostic'] == null;
+                            diagnostic =
+                                result['diagnostic'] as String? ??
+                                'Python syntax check passed.';
+                            record('Python syntax checked');
+                          }),
+                    icon: const Icon(Icons.rule),
+                    label: const Text('Check code'),
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: pending ? null : pickImage,
+                    icon: const Icon(Icons.document_scanner_outlined),
+                    label: const Text('Upload photo for OCR'),
+                  ),
+                if (coding)
+                  OutlinedButton.icon(
+                    onPressed: pending
+                        ? null
+                        : () => run(() async {
+                            final result = await api('run', {
+                              'answer': answer.text,
+                            });
+                            if (!mounted) return;
+                            codePassed = result['ok'] == true;
+                            diagnostic = result['output'] as String;
+                            record(
+                              result['ok'] == true
+                                  ? 'Python run completed'
+                                  : 'Python run failed',
+                            );
+                          }),
+                    icon: const Icon(Icons.play_arrow),
+                    label: const Text('Run Python'),
+                  ),
+                OutlinedButton(
+                  onPressed: pending
+                      ? null
+                      : () {
+                          if (answer.text.trim().isEmpty ||
+                              revision == answer.text)
+                            return;
+                          revision = answer.text;
+                          record('Revision saved');
+                        },
+                  child: const Text('Record revision'),
+                ),
+              ],
+            ),
+            if (photo != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.memory(
+                    photo!,
+                    height: 104,
+                    semanticLabel: 'Uploaded assignment photo',
+                  ),
+                ),
+              ),
+            if (diagnostic != null)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(top: 12),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: codePassed
+                      ? const Color(0xffe3f6ec)
+                      : const Color(0xfffbe8e9),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: SelectableText(
+                  diagnostic!,
+                  style: const TextStyle(fontFamily: 'monospace'),
+                ),
+              ),
             Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: SelectableText(
-                diagnostic!,
-                style: const TextStyle(fontFamily: 'monospace'),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                '${events.length} assignment activities recorded',
+                style: const TextStyle(color: muted),
               ),
             ),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              '${events.length} assignment activities recorded',
-              style: const TextStyle(color: muted),
+            field(
+              'Reflection (required) · Explain one decision',
+              reflection,
+              lines: 3,
             ),
-          ),
-          field(
-            'Explain one change or decision you made',
-            reflection,
-            lines: 3,
-          ),
-          status(),
-          FilledButton(
-            onPressed: pending
-                ? null
-                : () => run(() async {
-                    final result = await api('submit', {
-                      'assignment': widget.assignment['id'],
-                      'student': student.text,
-                      'answer': answer.text,
-                      'reflection': reflection.text,
-                      'events': events,
-                    });
-                    web.window.localStorage.setItem(
-                      'assignment-feedback-receipt',
-                      result['receipt'] as String,
-                    );
-                    if (mounted) await widget.onSaved();
-                  }),
-            child: const Text('Submit for review'),
-          ),
+            status(),
+            FilledButton(
+              onPressed: pending
+                  ? null
+                  : () => run(() async {
+                      await api('submit', {
+                        'assignment': widget.assignment['id'],
+                        'answer': answer.text,
+                        'reflection': reflection.text,
+                        'events': events,
+                      });
+                      if (mounted) await widget.onSaved();
+                    }),
+              child: const Text('Submit for review'),
+            ),
+          ],
         ],
       ),
     );
@@ -857,63 +1354,184 @@ class _ReviewFormState extends State<ReviewForm> with RequestState<ReviewForm> {
   }
 }
 
-class FeedbackLookup extends StatefulWidget {
-  const FeedbackLookup({super.key});
+class FeedbackView extends StatefulWidget {
+  const FeedbackView({
+    super.key,
+    required this.submissions,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final List<Json> submissions;
+  final Json? selected;
+  final ValueChanged<String> onSelect;
+
   @override
-  State<FeedbackLookup> createState() => _FeedbackLookupState();
+  State<FeedbackView> createState() => _FeedbackViewState();
 }
 
-class _FeedbackLookupState extends State<FeedbackLookup>
-    with RequestState<FeedbackLookup> {
-  final receipt = TextEditingController(
-    text: web.window.localStorage.getItem('assignment-feedback-receipt'),
-  );
-  Json? result;
+class _FeedbackViewState extends State<FeedbackView> {
+  int filter = 0;
 
-  @override
-  void dispose() {
-    receipt.dispose();
-    super.dispose();
+  String date(BuildContext context, Json row) {
+    final date = DateTime.parse(row['time'] as String).toLocal();
+    final locale = MaterialLocalizations.of(context);
+    return '${locale.formatShortDate(date)} · ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(date))}';
   }
 
   @override
   Widget build(BuildContext context) {
-    final released = result?['released'] as Json?;
-    return Panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final selected = widget.selected;
+    final reviewed = widget.submissions
+        .where((row) => row['released'] != null)
+        .length;
+    final pending = widget.submissions.length - reviewed;
+    if (selected == null) {
+      final items = widget.submissions.reversed.where(
+        (row) => switch (filter) {
+          1 => row['released'] != null,
+          2 => row['released'] == null,
+          _ => true,
+        },
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           title('My feedback'),
-          field('Submission receipt', receipt),
-          status(),
-          OutlinedButton(
-            onPressed: pending
-                ? null
-                : () => run(() async {
-                    setState(() => result = null);
-                    final response = await api('feedback', {
-                      'receipt': receipt.text.trim(),
-                    });
-                    if (mounted) setState(() => result = response);
-                  }),
-            child: const Text('Check feedback'),
+          const Text(
+            'Check the review status and feedback for your submissions.',
           ),
-          if (result != null) ...[
-            const SizedBox(height: 16),
-            title(result!['title'] as String),
-            if (released == null)
-              const Text('Your teacher is reviewing this submission.'),
-            if (released != null) ...[
-              for (final (index, row) in rows(released['rubric']).indexed)
-                Text(
-                  '${row['clo']} · ${released['scores'][index]}/${row['points']}',
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final (index, label) in [
+                'All (${widget.submissions.length})',
+                'Reviewed ($reviewed)',
+                'Pending ($pending)',
+              ].indexed)
+                ChoiceChip(
+                  label: Text(label),
+                  selected: filter == index,
+                  onSelected: (_) => setState(() => filter = index),
                 ),
-              const SizedBox(height: 12),
-              SelectableText(released['feedback'] as String),
             ],
-          ],
+          ),
+          const SizedBox(height: 8),
+          if (items.isEmpty)
+            const Panel(child: Text('No submissions to show.')),
+          for (final row in items)
+            Panel(
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.description_outlined, color: accent),
+                title: Text(
+                  row['title'] as String,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text('Submitted ${date(context, row)}'),
+                trailing: StatusPill(
+                  row['released'] == null
+                      ? 'Review pending'
+                      : 'Feedback released',
+                  pending: row['released'] == null,
+                ),
+                onTap: () => widget.onSelect(row['id'] as String),
+              ),
+            ),
         ],
-      ),
+      );
+    }
+    final release = selected['released'] as Json?;
+    final criteria = rows(release?['rubric'] ?? []);
+    final scores = List<int>.from(release?['scores'] as List? ?? []);
+    final total = scores.fold(0, (sum, score) => sum + score);
+    final maximum = criteria.fold(
+      0,
+      (sum, criterion) => sum + (criterion['points'] as int),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Panel(
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.description_outlined, color: accent),
+            title: Text(
+              selected['title'] as String,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+            subtitle: Text('Submitted ${date(context, selected)}'),
+            trailing: StatusPill(
+              release == null ? 'Review pending' : 'Feedback released',
+              pending: release == null,
+            ),
+          ),
+        ),
+        if (release == null) ...[
+          const Panel(
+            child: ListTile(
+              leading: Icon(Icons.check_circle, color: accent),
+              title: Text('Submission received'),
+              subtitle: Text('Waiting for review from your teacher.'),
+            ),
+          ),
+          Panel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                title('Submission receipt'),
+                SelectableText(selected['id'] as String),
+              ],
+            ),
+          ),
+        ] else ...[
+          Panel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    title('Marks by CLO'),
+                    Text(
+                      'Total: $total / $maximum',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: accent,
+                      ),
+                    ),
+                  ],
+                ),
+                for (final (index, row) in criteria.indexed)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(row['clo'] as String),
+                    trailing: Text('${scores[index]} / ${row['points']}'),
+                  ),
+              ],
+            ),
+          ),
+          Panel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                title('Teacher comment'),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xffe3f6ec),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: SelectableText(release['feedback'] as String),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
