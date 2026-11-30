@@ -30,6 +30,7 @@ const ink = Color(0xff182630);
 const accent = Color(0xff08724f);
 const muted = Color(0xff52636b);
 const canvas = Color(0xfff5f8f8);
+const codeLanguages = ['Python', 'C++', 'Java', 'C#', 'Dart'];
 const stroke = Color(0xffdce4de);
 
 void main() => runApp(const AssignmentApp());
@@ -446,6 +447,7 @@ class _StudioState extends State<Studio> {
                               if (assignment != null && !teacher)
                                 SubmissionForm(
                                   key: ValueKey(assignment['id']),
+                                  studentId: user!['id'] as String,
                                   assignment: assignment,
                                   onSaved: () => done(
                                     'Submitted for teacher review.',
@@ -554,7 +556,9 @@ Widget assignmentTile(
     dense: true,
     contentPadding: EdgeInsets.zero,
     leading: Icon(
-      assignment['kind'] == 'Python' ? Icons.code : Icons.description_outlined,
+      codeLanguages.contains(assignment['kind'])
+          ? Icons.code
+          : Icons.description_outlined,
       color: accent,
     ),
     title: Text(
@@ -1176,12 +1180,13 @@ class _PublishFormState extends State<PublishForm>
           child: DropdownButtonFormField<String>(
             initialValue: kind,
             decoration: const InputDecoration(labelText: 'Assignment type'),
-            items: const [
-              DropdownMenuItem(
+            items: [
+              const DropdownMenuItem(
                 value: 'Written',
                 child: Text('Written or handwritten'),
               ),
-              DropdownMenuItem(value: 'Python', child: Text('Python coding')),
+              for (final language in codeLanguages)
+                DropdownMenuItem(value: language, child: Text(language)),
             ],
             onChanged: (value) => setState(() => kind = value!),
           ),
@@ -1231,9 +1236,11 @@ class _PublishFormState extends State<PublishForm>
 class SubmissionForm extends StatefulWidget {
   const SubmissionForm({
     super.key,
+    required this.studentId,
     required this.assignment,
     required this.onSaved,
   });
+  final String studentId;
   final Json assignment;
   final Future<void> Function() onSaved;
   @override
@@ -1250,9 +1257,35 @@ class _SubmissionFormState extends State<SubmissionForm>
   Uint8List? photo;
   bool codePassed = false;
   bool instructions = false;
+  bool submitting = false;
+  late bool wasHidden;
+  late int tabSwitches;
+  late final JSFunction visibility;
+
+  String get switchKey =>
+      'assignment-switches:${widget.studentId}:${widget.assignment['id']}';
+
+  @override
+  void initState() {
+    super.initState();
+    tabSwitches =
+        int.tryParse(web.window.sessionStorage.getItem(switchKey) ?? '') ?? 0;
+    wasHidden = web.document.hidden;
+    visibility = ((web.Event _) {
+      final hidden = web.document.hidden;
+      if (hidden && !wasHidden && !submitting) {
+        tabSwitches++;
+        web.window.sessionStorage.setItem(switchKey, '$tabSwitches');
+        record('Assignment tab hidden');
+      }
+      wasHidden = hidden;
+    }).toJS;
+    web.document.addEventListener('visibilitychange', visibility);
+  }
 
   @override
   void dispose() {
+    web.document.removeEventListener('visibilitychange', visibility);
     for (final field in [answer, reflection]) {
       field.dispose();
     }
@@ -1296,12 +1329,17 @@ class _SubmissionFormState extends State<SubmissionForm>
 
   @override
   Widget build(BuildContext context) {
-    final coding = widget.assignment['kind'] == 'Python';
+    final language = widget.assignment['kind'] as String;
+    final coding = codeLanguages.contains(language);
     return Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           title(widget.assignment['title'] as String),
+          Text(
+            'Tab switches: $tabSwitches · 1 mark deducted per switch',
+            style: const TextStyle(color: muted),
+          ),
           Text(
             rows(
               widget.assignment['rubric'],
@@ -1326,12 +1364,16 @@ class _SubmissionFormState extends State<SubmissionForm>
           else ...[
             field(
               coding
-                  ? 'Python source'
+                  ? '$language source'
                   : 'Written answer or corrected transcription',
               answer,
               lines: 9,
               code: coding,
             ),
+            if (language == 'Java')
+              const Text(
+                'Use a Main class with a public static void main method.',
+              ),
             Wrap(
               spacing: 8,
               children: [
@@ -1342,13 +1384,14 @@ class _SubmissionFormState extends State<SubmissionForm>
                         : () => run(() async {
                             final result = await api('check', {
                               'answer': answer.text,
+                              'kind': language,
                             });
                             if (!mounted) return;
                             codePassed = result['diagnostic'] == null;
                             diagnostic =
                                 result['diagnostic'] as String? ??
-                                'Python syntax check passed.';
-                            record('Python syntax checked');
+                                '$language code check passed.';
+                            record('$language code checked');
                           }),
                     icon: const Icon(Icons.rule),
                     label: const Text('Check code'),
@@ -1366,18 +1409,19 @@ class _SubmissionFormState extends State<SubmissionForm>
                         : () => run(() async {
                             final result = await api('run', {
                               'answer': answer.text,
+                              'kind': language,
                             });
                             if (!mounted) return;
                             codePassed = result['ok'] == true;
                             diagnostic = result['output'] as String;
                             record(
                               result['ok'] == true
-                                  ? 'Python run completed'
-                                  : 'Python run failed',
+                                  ? '$language run completed'
+                                  : '$language run failed',
                             );
                           }),
                     icon: const Icon(Icons.play_arrow),
-                    label: const Text('Run Python'),
+                    label: Text('Run $language'),
                   ),
                 OutlinedButton(
                   onPressed: pending
@@ -1438,13 +1482,20 @@ class _SubmissionFormState extends State<SubmissionForm>
               onPressed: pending
                   ? null
                   : () => run(() async {
-                      await api('submit', {
-                        'assignment': widget.assignment['id'],
-                        'answer': answer.text,
-                        'reflection': reflection.text,
-                        'events': events,
-                      });
-                      if (mounted) await widget.onSaved();
+                      submitting = true;
+                      try {
+                        await api('submit', {
+                          'assignment': widget.assignment['id'],
+                          'answer': answer.text,
+                          'reflection': reflection.text,
+                          'events': events,
+                          'tab_switches': tabSwitches,
+                        });
+                        web.window.sessionStorage.removeItem(switchKey);
+                        if (mounted) await widget.onSaved();
+                      } finally {
+                        submitting = false;
+                      }
                     }),
               child: const Text('Submit for review'),
             ),
@@ -1498,12 +1549,24 @@ class _ReviewFormState extends State<ReviewForm> with RequestState<ReviewForm> {
     final draft = widget.submission['draft'] as Json;
     final rubric = rows(widget.assignment['rubric']);
     final peer = draft['similarity'] as Json?;
+    final tabSwitches = widget.submission['tab_switches'] as int? ?? 0;
+    final released = widget.submission['released'] as Json?;
     return Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           title('Review · ${widget.submission['student']}'),
           Text('Draft source · ${draft['source']}'),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.visibility_off_outlined, color: accent),
+            title: Text('Recorded tab switches: $tabSwitches'),
+            subtitle: Text(
+              released?['final_score'] == null
+                  ? '1 mark per switch, limited to the earned marks.'
+                  : 'Deduction: ${released!['deduction']} · Final marks: ${released['final_score']}',
+            ),
+          ),
           Text(
             peer == null
                 ? 'Peer similarity · No other submission available'
@@ -1668,6 +1731,9 @@ class _FeedbackViewState extends State<FeedbackView> {
     final criteria = rows(release?['rubric'] ?? []);
     final scores = List<int>.from(release?['scores'] as List? ?? []);
     final total = scores.fold(0, (sum, score) => sum + score);
+    final tabSwitches = release?['tab_switches'] as int? ?? 0;
+    final deduction = release?['deduction'] as int? ?? 0;
+    final finalScore = release?['final_score'] as int? ?? total;
     final maximum = criteria.fold(
       0,
       (sum, criterion) => sum + (criterion['points'] as int),
@@ -1717,7 +1783,7 @@ class _FeedbackViewState extends State<FeedbackView> {
                   children: [
                     title('Marks by CLO'),
                     Text(
-                      'Total: $total / $maximum',
+                      'Final: $finalScore / $maximum',
                       style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         color: accent,
@@ -1731,6 +1797,13 @@ class _FeedbackViewState extends State<FeedbackView> {
                     contentPadding: EdgeInsets.zero,
                     title: Text(row['clo'] as String),
                     trailing: Text('${scores[index]} / ${row['points']}'),
+                  ),
+                if (tabSwitches > 0)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('Tab switch deduction ($tabSwitches recorded)'),
+                    trailing: Text('−$deduction'),
                   ),
               ],
             ),

@@ -25,7 +25,6 @@ ROOT = Path(__file__).resolve().parent
 DATA = ROOT / ".assignment-data" / "store.json"
 LOCK = threading.Lock()
 MAX_UPLOAD = 5 * 1024 * 1024
-PYTHON_IMAGE = "python:3.12-alpine"
 SESSION_SECONDS = 7 * 24 * 60 * 60
 RUN_SLOTS = threading.BoundedSemaphore(2)
 
@@ -62,38 +61,99 @@ def syntax_issue(answer):
     return None
 
 
-def run_python(answer):
-    diagnostic = syntax_issue(answer)
-    if diagnostic:
-        return {"output": diagnostic, "ok": False}
+# (image, source file, compile/check command, execution command)
+RUNNERS = {
+    "Python": ("python:3.12-alpine", "main.py", None, "python -I -B main.py"),
+    "C++": ("gcc:14", "main.cpp", "g++ -std=c++20 -Wall -Wextra main.cpp -o main", "./main"),
+    "Java": ("eclipse-temurin:21-jdk", "Main.java",
+             "javac -J-Xmx192m -J-XX:ActiveProcessorCount=2 Main.java",
+             "java -Xmx192m -XX:ActiveProcessorCount=2 Main"),
+    "C#": ("assignment-studio-dotnet:8.0", "Program.cs", """
+dotnet_root=$(dirname "$(readlink -f "$(command -v dotnet)")")
+set --
+for reference in "$dotnet_root"/packs/Microsoft.NETCore.App.Ref/8.0.*/ref/net8.0/*.dll; do
+  set -- "$@" "-reference:$reference"
+done
+printf 'global using System;\\n' > GlobalUsings.cs
+dotnet exec "$dotnet_root"/sdk/8.0.*/Roslyn/bincore/csc.dll \
+    -nologo -noconfig -nostdlib+ -target:exe -out:Assignment.dll "$@" GlobalUsings.cs Program.cs
+cat > Assignment.runtimeconfig.json <<'EOF'
+{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}
+EOF
+""", "dotnet Assignment.dll"),
+    "Dart": ("dart:stable", "main.dart", "dart compile kernel main.dart -o main.dill", "dart main.dill"),
+}
+
+
+def run_code(kind, answer, *, check=False):
+    if kind not in RUNNERS:
+        raise ValueError("Select a supported programming language.")
+    image, source_file, compile_command, run_command = RUNNERS[kind]
+    python = kind == "Python"
+    if python:
+        diagnostic = syntax_issue(answer)
+        if diagnostic or check:
+            return {"diagnostic": diagnostic} if check else {"output": diagnostic, "ok": False}
     if not shutil.which("docker"):
-        raise ValueError("Python execution requires Docker. Syntax checking is still available.")
+        raise ValueError(f"{kind} requires Docker for this action.")
     if not RUN_SLOTS.acquire(blocking=False):
-        raise ValueError("The Python runner is busy. Try again shortly.")
+        raise ValueError("The code runner is busy. Try again shortly.")
     name = f"assignment-run-{uuid4().hex}"
+    commands = [f"cat > {source_file}"]
+    if compile_command:
+        commands.append(
+            f"(set -e; {compile_command.strip()}\n"
+            ") >/tmp/build-output 2>&1"
+        )
+    if not check:
+        commands.append(f"{run_command} </dev/null")
+    script = (
+        "mkdir -p /tmp/work && cd /tmp/work || exit 1\n"
+        "ulimit -c 0\n"
+        "set +e\n"
+        "(set -e\n" + "\n".join(commands) + "\n) >/tmp/output 2>&1\n"
+        'status=$?; '
+        'if [ "$status" -ne 0 ] && [ ! -s /tmp/output ] && [ -f /tmp/build-output ]; then '
+        'head -c 8192 /tmp/build-output; else head -c 8192 /tmp/output; fi; exit "$status"'
+    )
+    memory = "128m" if python else "768m"
+    scratch = ("noexec,size=1m" if python else "exec,size=64m")
+    # CoreCLR fails with this per-file limit. The tmpfs and cgroup still bound writes.
+    file_limit = ([] if kind == "C#" else
+                  ["--ulimit=fsize=8192:8192" if python else "--ulimit=fsize=16777216:16777216"])
     command = [
         "docker", "run", "--rm", "--pull=never", "--name", name, "-i",
         "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-        "--read-only", "--user=65534:65534", "--memory=128m",
-        "--memory-swap=128m", "--cpus=0.5", "--pids-limit=32",
-        "--ulimit=cpu=3:3", "--ulimit=fsize=8192:8192",
-        "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=1m,mode=1777",
-        PYTHON_IMAGE, "sh", "-c",
-        'python -I -B - >/tmp/output 2>&1; status=$?; cat /tmp/output; exit "$status"',
+        "--read-only", "--user=65534:65534", f"--memory={memory}",
+        f"--memory-swap={memory}",
+        *(["--cpus=0.5", "--pids-limit=32", "--ulimit=cpu=3:3"] if python else
+          ["--cpus=1", "--pids-limit=96", "--ulimit=cpu=10:10"]),
+        *file_limit,
+        f"--tmpfs=/tmp:rw,nosuid,nodev,mode=1777,{scratch}",
+        "--env=HOME=/tmp", "--env=DOTNET_PROCESSOR_COUNT=2",
+        "--env=DOTNET_EnableDiagnostics=0",
+        "--entrypoint=sh", image, "-c", script,
     ]
     try:
-        result = subprocess.run(command, input=answer.encode(), capture_output=True, timeout=8)
+        result = subprocess.run(command, input=answer.encode(), capture_output=True,
+                                timeout=8 if python else 25)
         if result.returncode == 125:
-            raise ValueError("Python runner unavailable. Check Docker and the Python image.")
-        output = (result.stdout + result.stderr).decode(errors="replace")
-        return {"output": output.strip() or f"Process exited with status {result.returncode}.",
-                "ok": result.returncode == 0}
+            setup = ("docker build -t assignment-studio-dotnet:8.0 runners/dotnet"
+                     if kind == "C#" else f"docker pull {image}")
+            raise ValueError(f"{kind} runner unavailable. Start Docker and run: {setup}")
+        output = (result.stdout + result.stderr)[:8192].decode(errors="replace").strip()
+        ok = result.returncode == 0
+        output = output or ("Program completed without output." if ok else
+                            f"Process exited with status {result.returncode}.")
     except subprocess.TimeoutExpired:
-        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=5)
-        return {"output": "Run exceeded the time limit.", "ok": False}
+        try:
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        output, ok = "Execution exceeded the time limit.", False
     finally:
         RUN_SLOTS.release()
-
+    return {"diagnostic": None if ok else output} if check else {"output": output, "ok": ok}
 
 def draft_review(assignment, submission):
     answer = submission["answer"]
@@ -133,6 +193,7 @@ def peer_overlap(submission, submissions):
 def agent_review(key, assignment, submission, syntax):
     context = {
         "question": assignment["prompt"], "reference": assignment["reference"],
+        "assignment_type": assignment["kind"],
         "rubric": assignment["rubric"], "answer": submission["answer"],
         "reflection": submission["reflection"], "syntax_diagnostic": syntax,
         "student_activity": submission["events"],
@@ -389,10 +450,10 @@ class Handler(SimpleHTTPRequestHandler):
                 raise PermissionError("This action requires a student account.")
             if self.path == "/api/ocr":
                 return ocr(data)
-            if self.path == "/api/run":
-                return run_python(required(data, "answer", preserve=True))
-            if self.path == "/api/check":
-                return {"diagnostic": syntax_issue(required(data, "answer", preserve=True))}
+            if self.path in ("/api/run", "/api/check"):
+                kind = required(data | {"kind": data.get("kind", "Python")}, "kind", 20)
+                return run_code(kind, required(data, "answer", preserve=True),
+                                check=self.path == "/api/check")
             if self.path == "/api/submit":
                 return self.submit(data, user)
             code = required(data, "code", 12).upper()
@@ -438,7 +499,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if class_id not in class_ids:
                     raise PermissionError("Select a class you teach.")
                 kind = data.get("kind")
-                if kind not in ("Python", "Written"):
+                if kind not in ("Written", *RUNNERS):
                     raise ValueError("Choose an assignment type.")
                 rubric = data.get("rubric")
                 if not isinstance(rubric, list) or not 1 <= len(rubric) <= 12:
@@ -463,8 +524,14 @@ class Handler(SimpleHTTPRequestHandler):
                 assignment = next(a for a in store["assignments"] if a["id"] == submission["assignment"])
                 if assignment.get("class_id") not in class_ids:
                     raise PermissionError("This submission belongs to another class.")
+                scores = validate_grade(data, assignment)
+                tab_switches = submission.get("tab_switches", 0)
+                deduction = min(sum(scores), tab_switches)
                 submission["released"] = {
-                    "scores": validate_grade(data, assignment),
+                    "scores": scores,
+                    "tab_switches": tab_switches,
+                    "deduction": deduction,
+                    "final_score": sum(scores) - deduction,
                     "feedback": required(data, "feedback", 4000),
                     "rubric": [{"clo": r["clo"], "points": r["points"]} for r in assignment["rubric"]],
                 }
@@ -485,10 +552,14 @@ class Handler(SimpleHTTPRequestHandler):
             not isinstance(event, str) or len(event) > 120 for event in events
         ):
             raise ValueError("Invalid activity log.")
+        tab_switches = data.get("tab_switches", 0)
+        if type(tab_switches) is not int or not 0 <= tab_switches <= 2**31 - 1:
+            raise ValueError("Invalid tab switch count.")
         submission = {
             "id": uuid4().hex, "assignment": assignment["id"], "title": assignment["title"],
             "student": user["name"], "student_id": user["id"], "answer": required(data, "answer", preserve=True),
             "reflection": required(data, "reflection", 2000), "events": events,
+            "tab_switches": tab_switches,
             "time": datetime.now(timezone.utc).isoformat(), "released": None,
         }
         submission["draft"] = draft_review(assignment, submission)
