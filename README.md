@@ -23,9 +23,9 @@ docker run --rm -v "$PWD:/app" -w /app instrumentisto/flutter:3.38.9 \
 
 ## Demonstrate the workflow
 
-1. Open **Teacher portal**, create an account, and create a class. Copy its join code.
+1. Open **Teacher portal**, create an account, and choose **Create class** on the dashboard. Enter the class name, subject, and deadline. Open the class to copy its join code.
 2. In **Teacher → Create assignment**, choose Written or Python, enter a question and reference, and add CLO criteria with points and evidence phrases. Assignments are published to the selected class.
-3. Sign out, open **Student portal**, and create a student account. Select **Join class** and enter the teacher's code. Repeat with another class code to join another class using the same account. Switch between joined classes using the **Class** menu.
+3. Sign out, open **Student portal**, and create a student account. Select **Join class** and enter the teacher's code. Repeat with another class code to join another class using the same account. See all joined classes with their subjects, teachers, and deadlines on the dashboard. Open a class or switch classes using the **Class** menu.
 4. Open an assignment. For written work, type an answer or upload a PNG or JPEG and correct the transcription. For Python, enter the source, check syntax and run it. Add a reflection and submit.
 5. Sign back in as the teacher. In **Review queue**, inspect the answer, activity and draft. Adjust marks and feedback, then release the result.
 6. Sign in as the student and open **My feedback** for the selected class to check your submission status, receipt, and released marks.

@@ -72,7 +72,7 @@ class _StudioState extends State<Studio> {
   String? classroom;
   String? selected;
   String? error;
-  int tab = 0;
+  int tab = -1;
   bool restoring = true;
   bool busy = false;
   int request = 0;
@@ -114,7 +114,7 @@ class _StudioState extends State<Studio> {
       setState(() {
         user = data = null;
         portal = classroom = selected = error = null;
-        tab = 0;
+        tab = -1;
         busy = false;
       });
     } catch (e) {
@@ -160,14 +160,14 @@ class _StudioState extends State<Studio> {
     await refresh();
   }
 
-  void openClassDialog() {
+  void openClassDialog([Json? details]) {
     showDialog<void>(
       context: context,
       builder: (context) => ClassDialog(
         teacher: teacher,
+        details: details,
         onSaved: (id) {
           setState(() {
-            tab = 0;
             selected = null;
           });
           return refresh(selectClass: id);
@@ -214,15 +214,20 @@ class _StudioState extends State<Studio> {
         .where((s) => s['id'] == selected)
         .firstOrNull;
     final labels = teacher
-        ? const ['Assignments', 'Create assignment', 'Review queue']
-        : const ['Assignments', 'My feedback'];
+        ? const ['Dashboard', 'Assignments', 'Create', 'Review']
+        : const ['Dashboard', 'Assignments', 'My feedback'];
     final icons = teacher
         ? const [
+            Icons.dashboard_outlined,
             Icons.assignment_outlined,
             Icons.add_circle_outline,
             Icons.fact_check_outlined,
           ]
-        : const [Icons.assignment_outlined, Icons.chat_bubble_outline];
+        : const [
+            Icons.dashboard_outlined,
+            Icons.assignment_outlined,
+            Icons.chat_bubble_outline,
+          ];
 
     return Scaffold(
       appBar: AppBar(
@@ -266,10 +271,11 @@ class _StudioState extends State<Studio> {
       bottomNavigationBar: user == null
           ? null
           : BottomNavigationBar(
-              currentIndex: tab,
+              type: BottomNavigationBarType.fixed,
+              currentIndex: tab + 1,
               selectedItemColor: accent,
               onTap: (index) => setState(() {
-                tab = index;
+                tab = index - 1;
                 selected = null;
               }),
               items: [
@@ -326,86 +332,109 @@ class _StudioState extends State<Studio> {
                             if (selected == null) ...[
                               StudioBanner(
                                 heading: 'Hi, ${user!['name']}',
-                                caption: currentClass == null
+                                caption: tab == -1 || currentClass == null
                                     ? (teacher
                                           ? 'Teacher portal'
                                           : 'Student portal')
                                     : 'Class: ${currentClass['name']}',
                               ),
                               const SizedBox(height: 12),
-                              Panel(
-                                child: Wrap(
-                                  spacing: 12,
-                                  runSpacing: 10,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    if (classes.isNotEmpty)
-                                      SizedBox(
-                                        width: 250,
-                                        child: DropdownButtonFormField<String>(
-                                          key: ValueKey(classroom),
-                                          initialValue: classroom,
-                                          isExpanded: true,
-                                          decoration: const InputDecoration(
-                                            labelText: 'Class',
-                                          ),
-                                          items: [
-                                            for (final c in classes)
-                                              DropdownMenuItem(
-                                                value: c['id'] as String,
-                                                child: Text(
-                                                  c['name'] as String,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                ),
+                              if (tab == -1)
+                                ClassDashboard(
+                                  teacher: teacher,
+                                  classes: classes,
+                                  studentCount:
+                                      data?['student_count'] as int? ?? 0,
+                                  loading: busy && data == null,
+                                  onAdd: openClassDialog,
+                                  onEdit: openClassDialog,
+                                  onOpen: (id) => setState(() {
+                                    classroom = id;
+                                    tab = 0;
+                                  }),
+                                )
+                              else
+                                Panel(
+                                  child: Wrap(
+                                    spacing: 12,
+                                    runSpacing: 10,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      if (classes.isNotEmpty)
+                                        SizedBox(
+                                          width: 250,
+                                          child:
+                                              DropdownButtonFormField<String>(
+                                                key: ValueKey(classroom),
+                                                initialValue: classroom,
+                                                isExpanded: true,
+                                                decoration:
+                                                    const InputDecoration(
+                                                      labelText: 'Class',
+                                                    ),
+                                                items: [
+                                                  for (final c in classes)
+                                                    DropdownMenuItem(
+                                                      value: c['id'] as String,
+                                                      child: Text(
+                                                        c['name'] as String,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                      ),
+                                                    ),
+                                                ],
+                                                onChanged: (id) => setState(() {
+                                                  classroom = id;
+                                                  selected = null;
+                                                }),
                                               ),
-                                          ],
-                                          onChanged: (id) => setState(() {
-                                            classroom = id;
-                                            selected = null;
-                                          }),
                                         ),
-                                      ),
-                                    if (teacher && currentClass != null)
-                                      OutlinedButton.icon(
-                                        icon: const Icon(Icons.copy, size: 18),
-                                        label: Text(
-                                          'Code: ${currentClass['code']}',
-                                        ),
-                                        onPressed: () async {
-                                          await Clipboard.setData(
-                                            ClipboardData(
-                                              text:
-                                                  currentClass['code']
-                                                      as String,
-                                            ),
-                                          );
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(
-                                              context,
-                                            ).showSnackBar(
-                                              const SnackBar(
-                                                content: Text(
-                                                  'Class code copied.',
-                                                ),
+                                      if (teacher && currentClass != null)
+                                        OutlinedButton.icon(
+                                          icon: const Icon(
+                                            Icons.copy,
+                                            size: 18,
+                                          ),
+                                          label: Text(
+                                            'Code: ${currentClass['code']}',
+                                          ),
+                                          onPressed: () async {
+                                            await Clipboard.setData(
+                                              ClipboardData(
+                                                text:
+                                                    currentClass['code']
+                                                        as String,
                                               ),
                                             );
-                                          }
-                                        },
+                                            if (context.mounted) {
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
+                                                const SnackBar(
+                                                  content: Text(
+                                                    'Class code copied.',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          },
+                                        ),
+                                      FilledButton.icon(
+                                        icon: const Icon(Icons.add),
+                                        label: Text(
+                                          teacher
+                                              ? 'Create class'
+                                              : 'Join class',
+                                        ),
+                                        onPressed: openClassDialog,
                                       ),
-                                    FilledButton.icon(
-                                      icon: const Icon(Icons.add),
-                                      label: Text(
-                                        teacher ? 'Create class' : 'Join class',
-                                      ),
-                                      onPressed: openClassDialog,
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
-                              ),
                             ],
                             if (busy) const LinearProgressIndicator(),
-                            if (classroom == null && !busy)
+                            if (tab != -1 && classroom == null && !busy)
                               Panel(
                                 child: Text(
                                   teacher
@@ -755,9 +784,149 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
   );
 }
 
-class ClassDialog extends StatefulWidget {
-  const ClassDialog({super.key, required this.teacher, required this.onSaved});
+String classDeadlineLabel(BuildContext context, String? value) {
+  final deadline = DateTime.tryParse(value ?? '');
+  return deadline == null
+      ? 'No deadline set'
+      : MaterialLocalizations.of(context).formatFullDate(deadline);
+}
+
+class ClassDashboard extends StatelessWidget {
+  const ClassDashboard({
+    super.key,
+    required this.teacher,
+    required this.classes,
+    required this.studentCount,
+    required this.loading,
+    required this.onAdd,
+    required this.onEdit,
+    required this.onOpen,
+  });
+
   final bool teacher;
+  final List<Json> classes;
+  final int studentCount;
+  final bool loading;
+  final VoidCallback onAdd;
+  final ValueChanged<Json> onEdit;
+  final ValueChanged<String> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final byDeadline = [...classes]
+      ..sort(
+        (a, b) => (a['deadline'] as String? ?? '9999-12-31').compareTo(
+          b['deadline'] as String? ?? '9999-12-31',
+        ),
+      );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        title(teacher ? 'Teacher dashboard' : 'Student dashboard'),
+        if (teacher && !loading)
+          Row(
+            children: [
+              Expanded(
+                child: metric(Icons.school_outlined, 'Classes', classes.length),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: metric(
+                  Icons.groups_outlined,
+                  'Unique students',
+                  studentCount,
+                ),
+              ),
+            ],
+          ),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          children: [
+            title('My classes'),
+            FilledButton.icon(
+              onPressed: onAdd,
+              icon: const Icon(Icons.add),
+              label: Text(teacher ? 'Create class' : 'Join class'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (classes.isEmpty && !loading)
+          Panel(
+            child: Text(
+              teacher
+                  ? 'Create a class to start publishing assignments.'
+                  : 'Join a class with the code from your teacher.',
+            ),
+          ),
+        for (final room in byDeadline)
+          Panel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.school_outlined, color: accent),
+                  title: Text(
+                    room['name'] as String,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  subtitle: Text(
+                    teacher
+                        ? '${room['subject']} · ${room['student_count']} enrolled'
+                        : '${room['subject']} · Teacher: ${room['teacher_name'] ?? 'Unavailable'}',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => onOpen(room['id'] as String),
+                ),
+                Wrap(
+                  spacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Deadline: ${classDeadlineLabel(context, room['deadline'] as String?)}',
+                    ),
+                    if (teacher)
+                      TextButton.icon(
+                        onPressed: () => onEdit(room),
+                        icon: const Icon(Icons.edit_outlined, size: 17),
+                        label: const Text('Edit class'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget metric(IconData icon, String label, int value) => Panel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: accent),
+        Text(
+          '$value',
+          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+        ),
+        Text(label),
+      ],
+    ),
+  );
+}
+
+class ClassDialog extends StatefulWidget {
+  const ClassDialog({
+    super.key,
+    required this.teacher,
+    required this.onSaved,
+    this.details,
+  });
+  final bool teacher;
+  final Json? details;
   final Future<void> Function(String) onSaved;
 
   @override
@@ -766,18 +935,59 @@ class ClassDialog extends StatefulWidget {
 
 class _ClassDialogState extends State<ClassDialog>
     with RequestState<ClassDialog> {
-  final input = TextEditingController();
+  late final input = TextEditingController(
+    text: widget.details?['name'] as String?,
+  );
+  late final subject = TextEditingController(
+    text: widget.details?['subject'] as String?,
+  );
+  late DateTime? deadline = DateTime.tryParse(
+    widget.details?['deadline'] as String? ?? '',
+  );
+
+  String get action => !widget.teacher
+      ? 'Join class'
+      : widget.details == null
+      ? 'Create class'
+      : 'Save class';
 
   @override
   void dispose() {
     input.dispose();
+    subject.dispose();
     super.dispose();
   }
 
+  Future<void> chooseDeadline() async {
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: deadline ?? DateTime.now(),
+      firstDate: DateTime(1900),
+      lastDate: DateTime(9999, 12, 31),
+    );
+    if (mounted && selected != null) setState(() => deadline = selected);
+  }
+
   Future<void> submit() => run(() async {
-    final result = await api(widget.teacher ? 'create-class' : 'join-class', {
-      widget.teacher ? 'name' : 'code': input.text.trim(),
-    });
+    final date = deadline;
+    if (widget.teacher && date == null) {
+      throw Exception('Select a class deadline.');
+    }
+    final result = await api(
+      !widget.teacher
+          ? 'join-class'
+          : widget.details == null
+          ? 'create-class'
+          : 'update-class',
+      {
+        widget.teacher ? 'name' : 'code': input.text.trim(),
+        if (widget.details != null) 'class_id': widget.details!['id'],
+        if (date != null) ...{
+          'subject': subject.text.trim(),
+          'deadline': date.toIso8601String().split('T').first,
+        },
+      },
+    );
     if (!mounted) return;
     Navigator.of(context).pop();
     await widget.onSaved(result['id'] as String);
@@ -785,9 +995,11 @@ class _ClassDialogState extends State<ClassDialog>
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.teacher ? 'Create a class' : 'Join a class'),
+    title: Text(widget.details == null ? action : 'Edit class'),
+    scrollable: true,
     content: Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TextField(
           controller: input,
@@ -798,8 +1010,21 @@ class _ClassDialogState extends State<ClassDialog>
           decoration: InputDecoration(
             labelText: widget.teacher ? 'Class name' : 'Class code',
           ),
-          onSubmitted: pending ? null : (_) => submit(),
+          onSubmitted: widget.teacher || pending ? null : (_) => submit(),
         ),
+        if (widget.teacher) ...[
+          const SizedBox(height: 12),
+          field('Subject name', subject),
+          OutlinedButton.icon(
+            onPressed: pending ? null : chooseDeadline,
+            icon: const Icon(Icons.event_outlined),
+            label: Text(
+              deadline == null
+                  ? 'Choose deadline'
+                  : classDeadlineLabel(context, deadline!.toIso8601String()),
+            ),
+          ),
+        ],
         status(),
       ],
     ),
@@ -808,10 +1033,7 @@ class _ClassDialogState extends State<ClassDialog>
         onPressed: pending ? null : () => Navigator.of(context).pop(),
         child: const Text('Cancel'),
       ),
-      FilledButton(
-        onPressed: pending ? null : submit,
-        child: Text(widget.teacher ? 'Create class' : 'Join class'),
-      ),
+      FilledButton(onPressed: pending ? null : submit, child: Text(action)),
     ],
   );
 }

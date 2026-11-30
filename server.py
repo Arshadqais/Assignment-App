@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from functools import partial
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -196,6 +196,42 @@ def available_classes(store, user):
     return [{"id": c["id"], "name": c["name"]} for c in store["classes"] if c["id"] in joined]
 
 
+def class_details(data):
+    subject = required(data, "subject", 120)
+    deadline = required(data, "deadline", 10)
+    try:
+        parsed = date.fromisoformat(deadline)
+        if parsed.isoformat() != deadline:
+            raise ValueError
+    except ValueError:
+        raise ValueError("Select a valid class deadline.") from None
+    return {"subject": subject, "deadline": deadline}
+
+
+def classroom_dashboard(store, user, classes):
+    allowed = {c["id"] for c in classes}
+    teachers = {u["id"]: u["name"] for u in store["users"] if u["role"] == "teacher"}
+    details = {}
+    for classroom in store["classes"]:
+        if classroom["id"] in allowed:
+            details[classroom["id"]] = {
+                "subject": classroom.get("subject") or classroom["name"],
+                "deadline": classroom.get("deadline"),
+                "teacher_name": teachers.get(classroom["teacher"]),
+            }
+    if user["role"] != "teacher":
+        return [c | details[c["id"]] for c in classes], None
+    enrolled = {class_id: set() for class_id in allowed}
+    for membership in store["memberships"]:
+        if membership["class_id"] in enrolled:
+            enrolled[membership["class_id"]].add(membership["student"])
+    unique_students = set().union(*enrolled.values())
+    return [
+        c | details[c["id"]] | {"student_count": len(enrolled[c["id"]])}
+        for c in classes
+    ], len(unique_students)
+
+
 def save_store(store):
     DATA.parent.mkdir(exist_ok=True)
     temporary = DATA.with_suffix(".tmp")
@@ -313,7 +349,11 @@ class Handler(SimpleHTTPRequestHandler):
             assignments = [student_assignment(a) for a in assignments]
             submissions = [{key: s[key] for key in ("id", "assignment", "title", "time", "released")}
                            for s in submissions if s.get("student_id") == user["id"]]
-        self.reply({"classes": classes, "assignments": assignments, "submissions": submissions})
+        classes, student_count = classroom_dashboard(store, user, classes)
+        result = {"classes": classes, "assignments": assignments, "submissions": submissions}
+        if student_count is not None:
+            result["student_count"] = student_count
+        self.reply(result)
 
     def do_POST(self):
         try:
@@ -372,7 +412,16 @@ class Handler(SimpleHTTPRequestHandler):
         with LOCK:
             store = read_store()
             class_ids = {c["id"] for c in available_classes(store, user)}
+            if self.path == "/api/update-class":
+                class_id = required(data, "class_id", 64)
+                if class_id not in class_ids:
+                    raise PermissionError("Select a class you teach.")
+                classroom = next(c for c in store["classes"] if c["id"] == class_id)
+                classroom.update(class_details(data), name=required(data, "name", 120))
+                save_store(store)
+                return {"id": class_id}
             if self.path == "/api/create-class":
+                details = class_details(data)
                 codes = {c["code"] for c in store["classes"]}
                 alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
                 while True:
@@ -380,7 +429,7 @@ class Handler(SimpleHTTPRequestHandler):
                     if code not in codes:
                         break
                 classroom = {"id": uuid4().hex, "name": required(data, "name", 120),
-                             "code": code, "teacher": user["id"]}
+                             "code": code, "teacher": user["id"], **details}
                 store["classes"].append(classroom)
                 save_store(store)
                 return {"id": classroom["id"]}
