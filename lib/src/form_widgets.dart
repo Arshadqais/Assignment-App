@@ -1,0 +1,81 @@
+part of '../main.dart';
+
+class Panel extends StatelessWidget {
+  const Panel({super.key, required this.child, this.flagged = false});
+  final Widget child;
+  final bool flagged;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(bottom: 12),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    decoration: BoxDecoration(
+      color: flagged ? const Color(0xffffedef) : Colors.white,
+      border: Border.all(color: flagged ? warning : stroke),
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: child,
+  );
+}
+
+Widget field(
+  String label,
+  TextEditingController controller, {
+  int lines = 1,
+  bool code = false,
+  bool number = false,
+  FocusNode? focusNode,
+}) => Padding(
+  padding: const EdgeInsets.only(bottom: 12),
+  child: TextField(
+    controller: controller,
+    focusNode: focusNode,
+    maxLines: lines,
+    style: code ? const TextStyle(fontFamily: 'monospace') : null,
+    keyboardType: number ? TextInputType.number : TextInputType.text,
+    decoration: InputDecoration(
+      labelText: label,
+      alignLabelWithHint: lines > 1,
+    ),
+  ),
+);
+
+Widget title(String text) => Padding(
+  padding: const EdgeInsets.only(bottom: 12),
+  child: Text(
+    text,
+    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+  ),
+);
+
+mixin RequestState<T extends StatefulWidget> on State<T> {
+  bool pending = false;
+  String? issue;
+
+  Future<void> run(Future<void> Function() action) async {
+    setState(() {
+      pending = true;
+      issue = null;
+    });
+    try {
+      await action();
+    } catch (e) {
+      if (mounted)
+        setState(() => issue = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => pending = false);
+    }
+  }
+
+  Widget status() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      if (pending) const LinearProgressIndicator(),
+      if (issue != null)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Text(issue!, style: const TextStyle(color: Color(0xffa42e37))),
+        ),
+    ],
+  );
+}

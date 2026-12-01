@@ -34,19 +34,33 @@ docker pull dart:stable
 
 Use standalone programs with standard libraries. Java submissions use `Main.java` and a `Main` class. C# supports a single `Program.cs` on .NET 8. Programs run without network access or interactive input. Python syntax checking also works without Docker.
 
+## Deadlines and paste activity
+
+Deadlines are selected and displayed in the browser’s local time zone and stored in UTC. The server closes submissions when the assessment deadline passes. Older assignments with no deadline stay open.
+
+Students can use **Paste code** in the editor. Supported browser paste events in the editor also add to the activity count. The teacher sees the recorded count and activity, and the app does not store clipboard contents separately. Paste events do not deduct marks.
+
+## Review and reports
+
+The teacher review queue highlights submissions with recorded code pastes in red. Open a submission for its similarity breakdown, submission timestamp, and time from first opening the assessment to submitting it. This elapsed time includes time spent away from the assessment. Older submissions without an open timestamp show unavailable time.
+
+Both portals have a drawer for Classes, Assessment Summary, Marks, Feedback or Review Queue, and Sign out. Assessment Summary shows publication, deadline, and submission date and time. Marks uses the released score after deductions. The prototype displays scores at or above 50% in green and lower scores in red.
+
+The Flutter frontend has 15 Dart files under `lib/`. `lib/main.dart` starts the app, and `lib/src/` contains the screens, reports, theme, and API code.
+
 ## Tab-switch deductions
 
 While an assignment is open, the browser counts each time its page becomes hidden, including switching tabs or minimizing the window. The teacher review shows the recorded count. When the teacher releases feedback, the server subtracts one mark per recorded switch from the approved CLO total, with a minimum final score of zero. The released feedback shows the deduction and final score. The browser reports this activity, so treat it as such when reviewing the work. Counts persist in the same browser tab until submission.
 
 ## Demonstrate the workflow
 
-1. Open **Teacher portal**, create an account, and choose **Create class** on the dashboard. Enter the class name, subject, and deadline. Open the class to copy its join code.
-2. In **Teacher → Create assignment**, choose Written or a programming language, enter a question and reference, and add CLO criteria with points and evidence phrases. Assignments are published to the selected class.
-3. Sign out, open **Student portal**, and create a student account. Select **Join class** and enter the teacher's code. Repeat with another class code to join another class using the same account. See all joined classes with their subjects, teachers, and deadlines on the dashboard. Open a class or switch classes using the **Class** menu.
+1. Open **Teacher portal**, create an account, and choose **Create class** on the dashboard. Enter the class name and subject. The signed-in teacher owns the class. Open the class to copy its join code.
+2. Open the class and select **New assignment or quiz**. Choose Written, Quiz (short answer), or a programming language. Enter the questions, reference, CLO criteria, and deadline date and time. Each assessment lives inside the selected class.
+3. Sign out, open **Student portal**, and create a student account. Select **Join class** and enter the teacher's code. Repeat with another class code to join another class using the same account. See all joined classes with their subjects, teachers, and next deadlines on the dashboard. Open a class or switch classes using the **Class** menu.
 4. Open an assignment. For written work, type an answer or upload a PNG or JPEG and correct the transcription. For coding work, enter the source, check it, and run it. Add a reflection and submit.
 5. Sign back in as the teacher. In **Review queue**, inspect the answer, activity and draft. Adjust marks and feedback, then release the result.
 6. Sign in as the student and open **My feedback** for the selected class to check your submission status, receipt, and released marks.
-7. Submit an answer from a second student account in the same class to demonstrate same-assignment phrase similarity.
+7. Submit similar answers from two different accounts for the same assessment. The teacher’s **Plagiarism review** shows the highest similarity, closest peer and matching phrases or code tokens. Review these results alongside the work.
 
 ## Grading agent
 

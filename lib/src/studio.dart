@@ -1,0 +1,543 @@
+part of '../main.dart';
+
+class Studio extends StatefulWidget {
+  const Studio({super.key});
+
+  @override
+  State<Studio> createState() => _StudioState();
+}
+
+class _StudioState extends State<Studio> {
+  Json? user;
+  Json? data;
+  String? portal;
+  String? classroom;
+  String? selected;
+  String? error;
+  PortalReport? report;
+  int tab = -1;
+  bool restoring = true;
+  bool busy = false;
+  int request = 0;
+
+  bool get teacher => user?['role'] == 'teacher';
+
+  @override
+  void initState() {
+    super.initState();
+    restore();
+  }
+
+  Future<void> restore() async {
+    try {
+      final session = await api('session');
+      if (mounted && session['user'] != null) {
+        await signedIn(session['user'] as Json);
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    } finally {
+      if (mounted) setState(() => restoring = false);
+    }
+  }
+
+  Future<void> signedIn(Json account) async {
+    setState(() {
+      user = account;
+      error = null;
+    });
+    await refresh();
+  }
+
+  Future<void> signOut() async {
+    try {
+      await api('logout', {});
+      if (!mounted) return;
+      request++;
+      setState(() {
+        user = data = null;
+        portal = classroom = selected = error = null;
+        report = null;
+        tab = -1;
+        busy = false;
+      });
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    }
+  }
+
+  Future<void> refresh({String? selectClass}) async {
+    final current = ++request;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final result = await api('workspace');
+      if (!mounted || request != current) return;
+      final classes = rows(result['classes']);
+      final wanted = selectClass ?? classroom;
+      setState(() {
+        data = result;
+        classroom = classes.any((c) => c['id'] == wanted)
+            ? wanted
+            : classes.firstOrNull?['id'] as String?;
+      });
+    } catch (e) {
+      if (mounted && request == current) {
+        setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted && request == current) setState(() => busy = false);
+    }
+  }
+
+  Future<void> done(String message, {int? nextTab}) async {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+    setState(() {
+      selected = null;
+      if (nextTab != null) tab = nextTab;
+    });
+    await refresh();
+  }
+
+  void openClassDialog([Json? details]) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => ClassDialog(
+        teacher: teacher,
+        details: details,
+        onSaved: (id) {
+          setState(() {
+            selected = null;
+          });
+          return refresh(selectClass: id);
+        },
+      ),
+    );
+  }
+
+  Future<void> openAssessment(Json assessment) async {
+    final id = assessment['id'] as String;
+    final currentClass = classroom;
+    final account = user;
+    try {
+      if (!deadlinePassed(assessment)) {
+        await api('start-assessment', {'assignment': id});
+      }
+      if (mounted &&
+          classroom == currentClass &&
+          user == account &&
+          tab == 0 &&
+          report == null) {
+        setState(() => selected = id);
+      }
+    } catch (e) {
+      if (mounted)
+        setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Widget portalTile(String role, IconData icon, String description) => Card(
+    color: role == 'student' ? const Color(0xffe5f1ff) : Colors.white,
+    elevation: 0,
+    shape: RoundedRectangleBorder(
+      side: const BorderSide(color: stroke),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+      leading: Icon(icon, color: accent, size: 36),
+      title: Text(
+        role == 'student' ? 'Student portal' : 'Teacher portal',
+        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 19),
+      ),
+      subtitle: Text(description),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => setState(() => portal = role),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final classes = rows(data?['classes'] ?? []);
+    final currentClass = classes.where((c) => c['id'] == classroom).firstOrNull;
+    final assignments = rows(
+      data?['assignments'] ?? [],
+    ).where((a) => a['class_id'] == classroom).toList();
+    final assignmentIds = assignments.map((a) => a['id']).toSet();
+    final submissions = rows(
+      data?['submissions'] ?? [],
+    ).where((s) => assignmentIds.contains(s['assignment'])).toList();
+    final assignment = assignments
+        .where((a) => a['id'] == selected)
+        .firstOrNull;
+    final submission = submissions
+        .where((s) => s['id'] == selected)
+        .firstOrNull;
+    final labels = teacher
+        ? const ['Dashboard', 'Assignments', 'Create', 'Review']
+        : const ['Dashboard', 'Assignments', 'My feedback'];
+    final icons = teacher
+        ? const [
+            Icons.dashboard_outlined,
+            Icons.assignment_outlined,
+            Icons.add_circle_outline,
+            Icons.fact_check_outlined,
+          ]
+        : const [
+            Icons.dashboard_outlined,
+            Icons.assignment_outlined,
+            Icons.chat_bubble_outline,
+          ];
+
+    return Scaffold(
+      drawer: user == null
+          ? null
+          : Builder(
+              builder: (drawerContext) => PortalDrawer(
+                user: user!,
+                onClasses: () {
+                  Scaffold.of(drawerContext).closeDrawer();
+                  setState(() {
+                    report = null;
+                    selected = null;
+                    tab = -1;
+                  });
+                },
+                onFeedback: () {
+                  Scaffold.of(drawerContext).closeDrawer();
+                  setState(() {
+                    report = null;
+                    selected = null;
+                    tab = teacher ? 2 : 1;
+                  });
+                },
+                onReport: (target) {
+                  Scaffold.of(drawerContext).closeDrawer();
+                  setState(() {
+                    report = target;
+                    selected = null;
+                  });
+                },
+                onSignOut: () {
+                  Scaffold.of(drawerContext).closeDrawer();
+                  signOut();
+                },
+              ),
+            ),
+      appBar: AppBar(
+        foregroundColor: Colors.white,
+        backgroundColor: const Color(0xff142b66),
+        flexibleSpace: const DecoratedBox(
+          decoration: BoxDecoration(gradient: headerGradient),
+        ),
+        leading:
+            report != null ||
+                selected != null ||
+                (user == null && portal != null)
+            ? BackButton(
+                onPressed: () => setState(() {
+                  report = null;
+                  selected = null;
+                  if (user == null) portal = null;
+                }),
+              )
+            : user != null
+            ? const DrawerButton()
+            : const Icon(Icons.school_outlined),
+        title: const Text(
+          'Assignment Studio',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        actions: [
+          if (user != null && (selected != null || report != null))
+            const DrawerButton(),
+        ],
+      ),
+      bottomNavigationBar: user == null || report != null
+          ? null
+          : BottomNavigationBar(
+              type: BottomNavigationBarType.fixed,
+              currentIndex: tab + 1,
+              selectedItemColor: accent,
+              onTap: (index) => setState(() {
+                tab = index - 1;
+                selected = null;
+              }),
+              items: [
+                for (final (index, label) in labels.indexed)
+                  BottomNavigationBarItem(
+                    icon: Icon(icons[index]),
+                    label: label,
+                  ),
+              ],
+            ),
+      body: restoring
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: user == null ? () async {} : refresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 18, 16, 26),
+                children: [
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: user == null ? 540 : 760,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (error != null) Panel(child: Text(error!)),
+                          if (user == null) ...[
+                            if (portal == null) ...[
+                              const StudioBanner(
+                                heading: 'Welcome to\nAssignment Studio',
+                                caption:
+                                    'A classroom assessment platform\nfor programming and written tasks.',
+                                welcome: true,
+                              ),
+                              const SizedBox(height: 12),
+                              portalTile(
+                                'student',
+                                Icons.person_outline,
+                                'View assignments, submit your work, and check feedback.',
+                              ),
+                              portalTile(
+                                'teacher',
+                                Icons.groups_outlined,
+                                'Create classes and assignments, review work, and release feedback.',
+                              ),
+                            ] else
+                              AuthForm(
+                                key: ValueKey(portal),
+                                role: portal!,
+                                onSignedIn: signedIn,
+                              ),
+                          ] else if (report != null)
+                            PortalReportView(
+                              report: report!,
+                              data: data ?? {},
+                              teacher: teacher,
+                            )
+                          else ...[
+                            if (selected == null) ...[
+                              StudioBanner(
+                                heading: 'Hi, ${user!['name']}',
+                                caption: tab == -1 || currentClass == null
+                                    ? (teacher
+                                          ? 'Teacher portal'
+                                          : 'Student portal')
+                                    : 'Class: ${currentClass['name']}',
+                              ),
+                              const SizedBox(height: 12),
+                              if (tab == -1)
+                                ClassDashboard(
+                                  teacher: teacher,
+                                  classes: classes,
+                                  studentCount:
+                                      data?['student_count'] as int? ?? 0,
+                                  loading: busy && data == null,
+                                  onAdd: openClassDialog,
+                                  onEdit: openClassDialog,
+                                  onOpen: (id) => setState(() {
+                                    classroom = id;
+                                    tab = 0;
+                                  }),
+                                )
+                              else
+                                Panel(
+                                  child: Wrap(
+                                    spacing: 12,
+                                    runSpacing: 10,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      if (classes.isNotEmpty)
+                                        SizedBox(
+                                          width: 250,
+                                          child:
+                                              DropdownButtonFormField<String>(
+                                                key: ValueKey(classroom),
+                                                initialValue: classroom,
+                                                isExpanded: true,
+                                                decoration:
+                                                    const InputDecoration(
+                                                      labelText: 'Class',
+                                                    ),
+                                                items: [
+                                                  for (final c in classes)
+                                                    DropdownMenuItem(
+                                                      value: c['id'] as String,
+                                                      child: Text(
+                                                        c['name'] as String,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                      ),
+                                                    ),
+                                                ],
+                                                onChanged: (id) => setState(() {
+                                                  classroom = id;
+                                                  selected = null;
+                                                }),
+                                              ),
+                                        ),
+                                      if (teacher && currentClass != null)
+                                        OutlinedButton.icon(
+                                          icon: const Icon(
+                                            Icons.copy,
+                                            size: 18,
+                                          ),
+                                          label: Text(
+                                            'Code: ${currentClass['code']}',
+                                          ),
+                                          onPressed: () async {
+                                            await Clipboard.setData(
+                                              ClipboardData(
+                                                text:
+                                                    currentClass['code']
+                                                        as String,
+                                              ),
+                                            );
+                                            if (context.mounted) {
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
+                                                const SnackBar(
+                                                  content: Text(
+                                                    'Class code copied.',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          },
+                                        ),
+                                      FilledButton.icon(
+                                        icon: const Icon(Icons.add),
+                                        label: Text(
+                                          teacher
+                                              ? 'Create class'
+                                              : 'Join class',
+                                        ),
+                                        onPressed: openClassDialog,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                            if (busy) const LinearProgressIndicator(),
+                            if (tab != -1 && classroom == null && !busy)
+                              Panel(
+                                child: Text(
+                                  teacher
+                                      ? 'Create a class to publish your first assignment.'
+                                      : 'Enter the class code from your teacher to see assignments.',
+                                ),
+                              ),
+                            if (classroom != null && tab == 0)
+                              if (assignment != null && !teacher)
+                                SubmissionForm(
+                                  key: ValueKey(assignment['id']),
+                                  studentId: user!['id'] as String,
+                                  assignment: assignment,
+                                  onSaved: () => done(
+                                    'Submitted for teacher review.',
+                                    nextTab: 1,
+                                  ),
+                                )
+                              else ...[
+                                title(
+                                  teacher
+                                      ? 'Class assignments'
+                                      : 'My assignments',
+                                ),
+                                if (teacher)
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: FilledButton.icon(
+                                      onPressed: () => setState(() => tab = 1),
+                                      icon: const Icon(Icons.add),
+                                      label: const Text(
+                                        'New assignment or quiz',
+                                      ),
+                                    ),
+                                  ),
+                                if (assignments.isEmpty)
+                                  const Panel(
+                                    child: Text(
+                                      'No assignments have been published in this class.',
+                                    ),
+                                  ),
+                                for (final row in assignments.reversed)
+                                  assignmentTile(
+                                    context,
+                                    row,
+                                    status: teacher
+                                        ? 'Published'
+                                        : submissions.any(
+                                            (s) => s['assignment'] == row['id'],
+                                          )
+                                        ? 'Submitted'
+                                        : deadlinePassed(row)
+                                        ? 'Closed'
+                                        : 'Open',
+                                    onTap: teacher
+                                        ? null
+                                        : () => openAssessment(row),
+                                  ),
+                              ],
+                            if (classroom != null && teacher && tab == 1)
+                              PublishForm(
+                                key: ValueKey(classroom),
+                                classroom: classroom!,
+                                onSaved: () =>
+                                    done('Assignment published.', nextTab: 0),
+                              ),
+                            if (classroom != null && teacher && tab == 2)
+                              if (submission != null)
+                                ReviewForm(
+                                  key: ValueKey(submission['id']),
+                                  submission: submission,
+                                  assignment: assignments.firstWhere(
+                                    (a) => a['id'] == submission['assignment'],
+                                  ),
+                                  onSaved: () => done('Feedback released.'),
+                                )
+                              else ...[
+                                title('Review queue'),
+                                if (submissions.isEmpty)
+                                  const Panel(
+                                    child: Text(
+                                      'Student submissions will appear here.',
+                                    ),
+                                  ),
+                                for (final row in submissions.reversed)
+                                  SubmissionReviewTile(
+                                    submission: row,
+                                    onTap: () => setState(
+                                      () => selected = row['id'] as String,
+                                    ),
+                                  ),
+                              ],
+                            if (classroom != null && !teacher && tab == 1)
+                              FeedbackView(
+                                key: ValueKey(classroom),
+                                submissions: submissions,
+                                selected: submission,
+                                onSelect: (id) => setState(() => selected = id),
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+    );
+  }
+}

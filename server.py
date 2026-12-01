@@ -40,9 +40,11 @@ def words(text):
     return re.findall(r"\w+", text.casefold())
 
 
-def similarity(answer, other):
+def similarity(answer, other, *, coding=False):
     def spans(text):
-        tokens = words(text)
+        tokens = re.findall(r"\w+|[^\s\w]", text) if coding else words(text)
+        if 0 < len(tokens) < 3:
+            return {tuple(tokens)}
         return set(zip(tokens, tokens[1:], tokens[2:]))
 
     left, right = spans(answer), spans(other)
@@ -179,15 +181,21 @@ def draft_review(assignment, submission):
     return {"scores": scores, "feedback": feedback, "source": source, "syntax": syntax}
 
 
-def peer_overlap(submission, submissions):
-    comparisons = (
-        similarity(submission["answer"], peer["answer"])
+def peer_overlap(submission, submissions, *, coding=False):
+    comparisons = [
+        (similarity(submission["answer"], peer["answer"], coding=coding), peer["student"])
         for peer in submissions
         if peer["assignment"] == submission["assignment"]
         and peer.get("student_id", peer["student"].casefold())
         != submission.get("student_id", submission["student"].casefold())
-    )
-    return max(comparisons, key=lambda result: result["percent"], default=None)
+    ]
+    if not comparisons:
+        return None
+    match, student = max(comparisons, key=lambda pair: pair[0]["percent"])
+    return match | {
+        "compared": len(comparisons),
+        "student": student if match["percent"] else None,
+    }
 
 
 def agent_review(key, assignment, submission, syntax):
@@ -239,6 +247,7 @@ def read_store():
     for key in ("assignments", "submissions", "users", "classes", "memberships"):
         store.setdefault(key, [])
     store.setdefault("sessions", {})
+    store.setdefault("attempts", {})
     return store
 
 
@@ -259,6 +268,8 @@ def available_classes(store, user):
 
 def class_details(data):
     subject = required(data, "subject", 120)
+    if data.get("deadline") is None:
+        return {"subject": subject}
     deadline = required(data, "deadline", 10)
     try:
         parsed = date.fromisoformat(deadline)
@@ -269,9 +280,49 @@ def class_details(data):
     return {"subject": subject, "deadline": deadline}
 
 
+def assessment_deadline(data):
+    deadline = required(data, "deadline", 40)
+    try:
+        parsed = datetime.fromisoformat(deadline)
+        if parsed.tzinfo is None or "T" not in deadline:
+            raise ValueError
+        parsed = parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        raise ValueError("Enter a deadline with a date, time, and time zone.") from None
+    if parsed <= datetime.now(timezone.utc):
+        raise ValueError("The deadline must be in the future.")
+    return parsed.isoformat()
+
+
+def student_assessment(store, user, assignment_id):
+    class_ids = {c["id"] for c in available_classes(store, user)}
+    assessment = next((a for a in store["assignments"] if a["id"] == assignment_id), None)
+    if assessment is None or assessment.get("class_id") not in class_ids:
+        raise PermissionError("Select an assignment from a class you joined.")
+    return assessment
+
+
+def require_open(assignment, now):
+    deadline = assignment.get("deadline")
+    if deadline and now >= datetime.fromisoformat(deadline):
+        raise ValueError("The submission deadline has passed.")
+
+
+def attempt_key(user, assignment):
+    return f'{user["id"]}:{assignment["id"]}'
+
+
 def classroom_dashboard(store, user, classes):
     allowed = {c["id"] for c in classes}
     teachers = {u["id"]: u["name"] for u in store["users"] if u["role"] == "teacher"}
+    upcoming = {}
+    now = datetime.now(timezone.utc)
+    for assessment in store["assignments"]:
+        class_id = assessment.get("class_id")
+        deadline = assessment.get("deadline")
+        if class_id in allowed and deadline and datetime.fromisoformat(deadline) > now:
+            if class_id not in upcoming or deadline < upcoming[class_id]["deadline"]:
+                upcoming[class_id] = {"title": assessment["title"], "deadline": deadline}
     details = {}
     for classroom in store["classes"]:
         if classroom["id"] in allowed:
@@ -279,6 +330,7 @@ def classroom_dashboard(store, user, classes):
                 "subject": classroom.get("subject") or classroom["name"],
                 "deadline": classroom.get("deadline"),
                 "teacher_name": teachers.get(classroom["teacher"]),
+                "next_due": upcoming.get(classroom["id"]),
             }
     if user["role"] != "teacher":
         return [c | details[c["id"]] for c in classes], None
@@ -302,7 +354,9 @@ def save_store(store):
 
 def student_assignment(assignment):
     return {key: assignment[key] for key in ("id", "title", "kind", "prompt", "rubric", "class_id")} | {
-        "rubric": [{key: row[key] for key in ("clo", "points")} for row in assignment["rubric"]]
+        "rubric": [{key: row[key] for key in ("clo", "points")} for row in assignment["rubric"]],
+        "deadline": assignment.get("deadline"),
+        "published_at": assignment.get("published_at"),
     }
 
 
@@ -404,11 +458,19 @@ class Handler(SimpleHTTPRequestHandler):
         assignment_ids = {a["id"] for a in assignments}
         submissions = [s for s in store["submissions"] if s["assignment"] in assignment_ids]
         if user["role"] == "teacher":
+            assignment_kinds = {a["id"]: a["kind"] for a in assignments}
+            submissions_by_assignment = {}
             for submission in submissions:
-                submission["draft"]["similarity"] = peer_overlap(submission, submissions)
+                submissions_by_assignment.setdefault(submission["assignment"], []).append(submission)
+            for assignment_id, peers in submissions_by_assignment.items():
+                for submission in peers:
+                    submission["draft"]["similarity"] = peer_overlap(
+                        submission, peers, coding=assignment_kinds[assignment_id] in RUNNERS,
+                    )
         else:
             assignments = [student_assignment(a) for a in assignments]
-            submissions = [{key: s[key] for key in ("id", "assignment", "title", "time", "released")}
+            submissions = [{key: s.get(key) for key in
+                            ("id", "assignment", "title", "time", "released", "elapsed_seconds")}
                            for s in submissions if s.get("student_id") == user["id"]]
         classes, student_count = classroom_dashboard(store, user, classes)
         result = {"classes": classes, "assignments": assignments, "submissions": submissions}
@@ -445,7 +507,7 @@ class Handler(SimpleHTTPRequestHandler):
             user = self.current_user(store)
         if not user:
             raise PermissionError("Please sign in.")
-        if self.path in ("/api/ocr", "/api/run", "/api/check", "/api/submit", "/api/join-class"):
+        if self.path in ("/api/ocr", "/api/run", "/api/check", "/api/submit", "/api/join-class", "/api/start-assessment"):
             if user["role"] != "student":
                 raise PermissionError("This action requires a student account.")
             if self.path == "/api/ocr":
@@ -456,6 +518,17 @@ class Handler(SimpleHTTPRequestHandler):
                                 check=self.path == "/api/check")
             if self.path == "/api/submit":
                 return self.submit(data, user)
+            if self.path == "/api/start-assessment":
+                with LOCK:
+                    store = read_store()
+                    assignment = student_assessment(store, user, data.get("assignment"))
+                    now = datetime.now(timezone.utc)
+                    require_open(assignment, now)
+                    key = attempt_key(user, assignment)
+                    if key not in store["attempts"]:
+                        store["attempts"][key] = now.isoformat()
+                        save_store(store)
+                    return {"started_at": store["attempts"][key]}
             code = required(data, "code", 12).upper()
             with LOCK:
                 store = read_store()
@@ -499,7 +572,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if class_id not in class_ids:
                     raise PermissionError("Select a class you teach.")
                 kind = data.get("kind")
-                if kind not in ("Written", *RUNNERS):
+                if kind not in ("Written", "Quiz", *RUNNERS):
                     raise ValueError("Choose an assignment type.")
                 rubric = data.get("rubric")
                 if not isinstance(rubric, list) or not 1 <= len(rubric) <= 12:
@@ -514,6 +587,8 @@ class Handler(SimpleHTTPRequestHandler):
                 store["assignments"].append({
                     "id": uuid4().hex, "kind": kind, "rubric": rubric, "class_id": class_id,
                     "title": required(data, "title", 120),
+                    "deadline": assessment_deadline(data),
+                    "published_at": datetime.now(timezone.utc).isoformat(),
                     "prompt": required(data, "prompt"),
                     "reference": required(data, "reference"),
                 })
@@ -543,10 +618,13 @@ class Handler(SimpleHTTPRequestHandler):
     def submit(self, data, user):
         with LOCK:
             store = read_store()
-        assignment = next((a for a in store["assignments"] if a["id"] == data.get("assignment")), None)
-        class_ids = {c["id"] for c in available_classes(store, user)}
-        if assignment is None or assignment.get("class_id") not in class_ids:
-            raise PermissionError("Select an assignment from a class you joined.")
+        assignment = student_assessment(store, user, data.get("assignment"))
+        submitted_at = datetime.now(timezone.utc)
+        require_open(assignment, submitted_at)
+        key = attempt_key(user, assignment)
+        started_at = store["attempts"].get(key)
+        elapsed = (max(0, int((submitted_at - datetime.fromisoformat(started_at)).total_seconds()))
+                   if started_at else None)
         events = data.get("events", [])
         if not isinstance(events, list) or len(events) > 100 or any(
             not isinstance(event, str) or len(event) > 120 for event in events
@@ -555,17 +633,23 @@ class Handler(SimpleHTTPRequestHandler):
         tab_switches = data.get("tab_switches", 0)
         if type(tab_switches) is not int or not 0 <= tab_switches <= 2**31 - 1:
             raise ValueError("Invalid tab switch count.")
+        paste_count = data.get("paste_count", 0)
+        if (type(paste_count) is not int or not 0 <= paste_count <= 2**31 - 1
+                or (paste_count and assignment["kind"] not in RUNNERS)):
+            raise ValueError("Invalid code paste count.")
         submission = {
             "id": uuid4().hex, "assignment": assignment["id"], "title": assignment["title"],
             "student": user["name"], "student_id": user["id"], "answer": required(data, "answer", preserve=True),
             "reflection": required(data, "reflection", 2000), "events": events,
-            "tab_switches": tab_switches,
-            "time": datetime.now(timezone.utc).isoformat(), "released": None,
+            "tab_switches": tab_switches, "paste_count": paste_count,
+            "time": submitted_at.isoformat(), "released": None, "elapsed_seconds": elapsed,
         }
         submission["draft"] = draft_review(assignment, submission)
         with LOCK:
             store = read_store()
             store["submissions"].append(submission)
+            if started_at and store["attempts"].get(key) == started_at:
+                store["attempts"].pop(key)
             save_store(store)
         return {"receipt": submission["id"]}
 
