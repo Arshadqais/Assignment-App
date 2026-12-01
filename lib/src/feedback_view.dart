@@ -44,9 +44,7 @@ class _FeedbackViewState extends State<FeedbackView> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           title('My feedback'),
-          const Text(
-            'Check the review status and feedback for your submissions.',
-          ),
+          const Text('See your automatic grades and feedback.'),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
@@ -78,7 +76,7 @@ class _FeedbackViewState extends State<FeedbackView> {
                 subtitle: Text('Submitted ${date(context, row)}'),
                 trailing: StatusPill(
                   row['released'] == null
-                      ? 'Review pending'
+                      ? 'No released grade'
                       : 'Feedback released',
                   pending: row['released'] == null,
                 ),
@@ -112,7 +110,7 @@ class _FeedbackViewState extends State<FeedbackView> {
             ),
             subtitle: Text('Submitted ${date(context, selected)}'),
             trailing: StatusPill(
-              release == null ? 'Review pending' : 'Feedback released',
+              release == null ? 'No released grade' : 'Feedback released',
               pending: release == null,
             ),
           ),
@@ -122,7 +120,9 @@ class _FeedbackViewState extends State<FeedbackView> {
             child: ListTile(
               leading: Icon(Icons.check_circle, color: accent),
               title: Text('Submission received'),
-              subtitle: Text('Waiting for review from your teacher.'),
+              subtitle: Text(
+                'This historical submission has no released grade.',
+              ),
             ),
           ),
           Panel(
@@ -152,6 +152,12 @@ class _FeedbackViewState extends State<FeedbackView> {
                     ),
                   ],
                 ),
+                if (release['match_percent'] != null)
+                  Text(
+                    "Reference and rubric match: ${release['match_percent']}%",
+                  ),
+                if (release['source'] != null)
+                  Text("Grading method: ${release['source']}"),
                 for (final (index, row) in criteria.indexed)
                   ListTile(
                     dense: true,
@@ -173,7 +179,7 @@ class _FeedbackViewState extends State<FeedbackView> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                title('Teacher comment'),
+                title('Grading feedback'),
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(12),

@@ -325,7 +325,7 @@ class _SubmissionFormState extends State<SubmissionForm>
                         submitting = false;
                       }
                     }),
-              child: const Text('Submit for review'),
+              child: const Text('Submit and grade'),
             ),
           ],
         ],

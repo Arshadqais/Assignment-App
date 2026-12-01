@@ -179,7 +179,7 @@ class _StudioState extends State<Studio> {
         .where((s) => s['id'] == selected)
         .firstOrNull;
     final labels = teacher
-        ? const ['Dashboard', 'Assignments', 'Create', 'Review']
+        ? const ['Dashboard', 'Assignments', 'Create', 'Reports']
         : const ['Dashboard', 'Assignments', 'My feedback'];
     final icons = teacher
         ? const [
@@ -310,7 +310,7 @@ class _StudioState extends State<Studio> {
                               portalTile(
                                 'teacher',
                                 Icons.groups_outlined,
-                                'Create classes and assignments, review work, and release feedback.',
+                                'Create classes and assignments, then view grading and similarity reports.',
                               ),
                             ] else
                               AuthForm(
@@ -445,7 +445,7 @@ class _StudioState extends State<Studio> {
                                   studentId: user!['id'] as String,
                                   assignment: assignment,
                                   onSaved: () => done(
-                                    'Submitted for teacher review.',
+                                    'Graded. Your marks and feedback are ready.',
                                     nextTab: 1,
                                   ),
                                 )
@@ -499,16 +499,15 @@ class _StudioState extends State<Studio> {
                               ),
                             if (classroom != null && teacher && tab == 2)
                               if (submission != null)
-                                ReviewForm(
+                                SubmissionReport(
                                   key: ValueKey(submission['id']),
                                   submission: submission,
                                   assignment: assignments.firstWhere(
                                     (a) => a['id'] == submission['assignment'],
                                   ),
-                                  onSaved: () => done('Feedback released.'),
                                 )
                               else ...[
-                                title('Review queue'),
+                                title('Submission reports'),
                                 if (submissions.isEmpty)
                                   const Panel(
                                     child: Text(

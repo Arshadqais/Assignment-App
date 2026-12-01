@@ -71,7 +71,7 @@ class PortalDrawer extends StatelessWidget {
           ListTile(
             leading: const Icon(Icons.fact_check_outlined),
             title: Text(
-              user['role'] == 'teacher' ? 'Review queue' : 'My feedback',
+              user['role'] == 'teacher' ? 'Submission reports' : 'My feedback',
             ),
             onTap: onFeedback,
           ),
@@ -158,7 +158,7 @@ class PortalReportView extends StatelessWidget {
                         teacher
                             ? submission['student'] as String
                             : submission['released'] == null
-                            ? 'Submitted · Review pending'
+                            ? 'Submitted · No released grade'
                             : 'Submitted · Reviewed',
                       ),
                       subtitle: Text(

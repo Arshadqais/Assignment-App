@@ -22,7 +22,7 @@ class SubmissionReviewTile extends StatelessWidget {
         ),
         title: Text(submission['title'] as String),
         subtitle: Text(
-          "${submission['student']} · ${submission['released'] == null ? 'Needs review' : 'Released'}"
+          "${submission['student']} · ${submission['released'] == null ? 'Legacy submission' : 'Graded'}"
           "${pastes > 0 ? ' · Code pasted ($pastes)' : ''}",
         ),
         trailing: const Icon(Icons.chevron_right),
@@ -32,63 +32,39 @@ class SubmissionReviewTile extends StatelessWidget {
   }
 }
 
-class ReviewForm extends StatefulWidget {
-  const ReviewForm({
+class SubmissionReport extends StatelessWidget {
+  const SubmissionReport({
     super.key,
     required this.submission,
     required this.assignment,
-    required this.onSaved,
   });
+
   final Json submission;
   final Json assignment;
-  final Future<void> Function() onSaved;
-  @override
-  State<ReviewForm> createState() => _ReviewFormState();
-}
-
-class _ReviewFormState extends State<ReviewForm> with RequestState<ReviewForm> {
-  late final List<TextEditingController> scores;
-  late final TextEditingController feedback;
-
-  @override
-  void initState() {
-    super.initState();
-    final grade =
-        (widget.submission['released'] ?? widget.submission['draft']) as Json;
-    scores = [
-      for (final score in grade['scores'] as List)
-        TextEditingController(text: score.toString()),
-    ];
-    feedback = TextEditingController(text: grade['feedback'] as String);
-  }
-
-  @override
-  void dispose() {
-    for (final controller in [...scores, feedback]) {
-      controller.dispose();
-    }
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
-    final draft = widget.submission['draft'] as Json;
-    final rubric = rows(widget.assignment['rubric']);
+    final draft = submission['draft'] as Json;
+
     final peer = draft['similarity'] as Json?;
-    final tabSwitches = widget.submission['tab_switches'] as int? ?? 0;
-    final released = widget.submission['released'] as Json?;
+    final tabSwitches = submission['tab_switches'] as int? ?? 0;
+    final released = submission['released'] as Json?;
+    final findings = rows(draft['findings'] ?? []);
+    final matchPercent = released?['match_percent'];
     return Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          title('Review · ${widget.submission['student']}'),
-          Text('Draft source · ${draft['source']}'),
+          title('Submission report · ${submission['student']}'),
+          Text('Grading method: ${released?['source'] ?? draft['source']}'),
+          if (matchPercent != null)
+            Text('Reference and rubric match: $matchPercent%'),
+          if (released == null)
+            const Text('Historical submission · No released grade'),
           Text(
-            'Submitted: ${submissionTimeLabel(context, widget.submission['time'])}',
+            'Submitted: ${submissionTimeLabel(context, submission['time'])}',
           ),
-          Text(
-            'Time taken: ${elapsedLabel(widget.submission['elapsed_seconds'])}',
-          ),
+          Text('Time taken: ${elapsedLabel(submission['elapsed_seconds'])}'),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.visibility_off_outlined, color: accent),
@@ -99,10 +75,10 @@ class _ReviewFormState extends State<ReviewForm> with RequestState<ReviewForm> {
                   : 'Deduction: ${released!['deduction']} · Final marks: ${released['final_score']}',
             ),
           ),
-          if (codeLanguages.contains(widget.assignment['kind']))
+          if (codeLanguages.contains(assignment['kind']))
             Text(
-              'Recorded code pastes: ${widget.submission['paste_count'] ?? 0}',
-              style: (widget.submission['paste_count'] as int? ?? 0) > 0
+              'Recorded code pastes: ${submission['paste_count'] ?? 0}',
+              style: (submission['paste_count'] as int? ?? 0) > 0
                   ? const TextStyle(color: warning, fontWeight: FontWeight.w800)
                   : null,
             ),
@@ -119,67 +95,63 @@ class _ReviewFormState extends State<ReviewForm> with RequestState<ReviewForm> {
             const Text(
               'Review shared wording or code before drawing a conclusion.',
             ),
-          if (peer != null && (peer['phrases'] as List).isNotEmpty)
-            Wrap(
-              spacing: 6,
-              children: [
-                for (final phrase in peer['phrases'] as List)
-                  Chip(label: Text(phrase as String)),
-              ],
+          for (final location in rows(peer?['locations'] ?? []))
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text("Shared excerpt · Line ${location['line']}"),
+              subtitle: SelectableText(location['excerpt'] as String),
             ),
           const SizedBox(height: 14),
           const Text(
             'Submitted answer',
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
-          SelectableText(widget.submission['answer'] as String),
+          SelectableText(submission['answer'] as String),
           const SizedBox(height: 10),
           const Text(
             'Student reflection',
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
-          SelectableText(widget.submission['reflection'] as String),
+          SelectableText(submission['reflection'] as String),
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
             title: const Text('Teacher reference and activity'),
             expandedCrossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SelectableText(widget.assignment['reference'] as String),
-              for (final event in widget.submission['events'] as List)
+              SelectableText(assignment['reference'] as String),
+              for (final event in submission['events'] as List)
                 ListTile(dense: true, title: Text(event as String)),
             ],
           ),
+          const SizedBox(height: 12),
+          title('Errors and missing evidence'),
+          if (findings.isEmpty && draft['syntax'] == null)
+            const Text('No specific issues recorded.'),
           if (draft['syntax'] != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: SelectableText(
-                draft['syntax'] as String,
-                style: const TextStyle(color: Color(0xffa42e37)),
+            SelectableText(draft['syntax'] as String),
+          for (final finding in findings)
+            if (finding['issue'] != draft['syntax'])
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(finding['location'] as String),
+                subtitle: SelectableText(finding['issue'] as String),
               ),
-            ),
-          for (var i = 0; i < rubric.length; i++)
-            field(
-              '${rubric[i]['clo']} · out of ${rubric[i]['points']}',
-              scores[i],
-              number: true,
-            ),
-          field('Feedback visible to the student', feedback, lines: 5),
-          status(),
-          FilledButton(
-            onPressed: pending
-                ? null
-                : () => run(() async {
-                    await api('release', {
-                      'id': widget.submission['id'],
-                      'feedback': feedback.text,
-                      'scores': scores
-                          .map((controller) => int.tryParse(controller.text))
-                          .toList(),
-                    });
-                    if (mounted) await widget.onSaved();
-                  }),
-            child: const Text('Release feedback'),
-          ),
+          if (released != null) ...[
+            const SizedBox(height: 12),
+            title('Marks by CLO'),
+            for (final (index, criterion) in rows(released['rubric']).indexed)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(criterion['clo'] as String),
+                trailing: Text(
+                  "${released['scores'][index]} / ${criterion['points']}",
+                ),
+              ),
+            title('Grading feedback'),
+            SelectableText(released['feedback'] as String),
+          ],
         ],
       ),
     );
