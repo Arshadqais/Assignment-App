@@ -44,7 +44,7 @@ Students can use **Paste code** in the editor. Supported browser paste events in
 
 The teacher review queue highlights submissions with recorded code pastes in red. Open a submission for its similarity breakdown, submission timestamp, and time from first opening the assessment to submitting it. This elapsed time includes time spent away from the assessment. Older submissions without an open timestamp show unavailable time.
 
-Both portals have a drawer for Classes, Assessment Summary, Marks, Feedback or Submission Reports, and Sign out. Assessment Summary shows publication, deadline, and submission date and time. Marks uses the released score after deductions. The prototype displays scores at or above 50% in green and lower scores in red.
+Both portals have a drawer for Classes, Assessment Summary, Marks, Feedback or Submission Reports, and Sign out. Assessment Summary shows publication, deadline, and submission date and time. Marks uses the released score after deductions. Choose **View details** for color-coded errors, peer overlap and recorded paste excerpts. Students see details for their own submissions, and peer names are visible only to the class teacher. Paste locations are available when a recorded sample uniquely matches the submitted code. The prototype displays scores at or above 50% in green and lower scores in red.
 
 The Flutter frontend has 15 Dart files under `lib/`. `lib/main.dart` starts the app, and `lib/src/` contains the screens, reports, theme, and API code.
 

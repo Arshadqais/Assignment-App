@@ -267,6 +267,23 @@ def peer_overlap(submission, submissions, *, coding=False):
     }
 
 
+def paste_locations(answer, samples, count):
+    if (not isinstance(samples, list) or len(samples) > min(count, 20)
+            or any(not isinstance(sample, str) or len(sample) > 240 for sample in samples)):
+        raise ValueError("Invalid paste samples.")
+    locations = []
+    for sample in dict.fromkeys(samples):
+        if not sample.strip():
+            continue
+        start = answer.find(sample)
+        if start < 0 or answer.find(sample, start + 1) >= 0:
+            continue
+        line = answer.count("\n", 0, start) + 1
+        locations.append({"line": line, "end_line": line + sample.count("\n"),
+                          "excerpt": sample})
+    return sorted(locations, key=lambda item: item["line"])
+
+
 def agent_review(key, assignment, answer, syntax):
     context = {
         "question": assignment["prompt"], "reference": assignment["reference"],
@@ -535,6 +552,9 @@ class Handler(SimpleHTTPRequestHandler):
         if not user:
             self.reply({"error": "Please sign in."}, 401)
             return
+        if self.path.startswith("/api/mark-details/"):
+            self.mark_details(store, user, self.path.removeprefix("/api/mark-details/"))
+            return
         if self.path != "/api/workspace":
             self.reply({"error": "Unknown API route."}, 404)
             return
@@ -563,6 +583,30 @@ class Handler(SimpleHTTPRequestHandler):
         if student_count is not None:
             result["student_count"] = student_count
         self.reply(result)
+
+    def mark_details(self, store, user, receipt):
+        classroom_ids = {room["id"] for room in available_classes(store, user)}
+        submission = next((s for s in store["submissions"] if s["id"] == receipt), None)
+        assignment = next((a for a in store["assignments"]
+                           if submission and a["id"] == submission["assignment"]), None)
+        teacher = user["role"] == "teacher"
+        if (assignment is None or assignment.get("class_id") not in classroom_ids
+                or not submission.get("released")
+                or (not teacher and submission.get("student_id") != user["id"])):
+            self.reply({"error": "Marks details could not be found."}, 404)
+            return
+        peer = peer_overlap(submission, store["submissions"], coding=assignment["kind"] in RUNNERS)
+        if peer and not teacher:
+            peer.pop("student", None)
+            peer.pop("phrases", None)
+        grade = submission["draft"]
+        self.reply({
+            "findings": grade.get("findings", []),
+            "syntax": grade.get("syntax"),
+            "similarity": peer,
+            "paste_count": submission.get("paste_count", 0),
+            "paste_locations": submission.get("paste_locations", []),
+        })
 
     def do_POST(self):
         try:
@@ -705,11 +749,13 @@ class Handler(SimpleHTTPRequestHandler):
         if (type(paste_count) is not int or not 0 <= paste_count <= 2**31 - 1
                 or (paste_count and assignment["kind"] not in RUNNERS)):
             raise ValueError("Invalid code paste count.")
+        answer = required(data, "answer", preserve=True)
+        locations = paste_locations(answer, data.get("paste_samples", []), paste_count)
         submission = {
             "id": uuid4().hex, "assignment": assignment["id"], "title": assignment["title"],
-            "student": user["name"], "student_id": user["id"], "answer": required(data, "answer", preserve=True),
+            "student": user["name"], "student_id": user["id"], "answer": answer,
             "reflection": required(data, "reflection", 2000), "events": events,
-            "tab_switches": tab_switches, "paste_count": paste_count,
+            "tab_switches": tab_switches, "paste_count": paste_count, "paste_locations": locations,
             "time": submitted_at.isoformat(), "released": None, "elapsed_seconds": elapsed,
         }
         grade = auto_grade(assignment, submission)

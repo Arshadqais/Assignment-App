@@ -31,6 +31,7 @@ class _SubmissionFormState extends State<SubmissionForm>
   late final JSFunction visibility;
   late final JSFunction pasteListener;
   late int pasteCount;
+  final pasteSamples = <String>[];
 
   bool get coding => codeLanguages.contains(widget.assignment['kind']);
   String get pasteKey => '$switchKey:paste';
@@ -62,7 +63,8 @@ class _SubmissionFormState extends State<SubmissionForm>
           !submitting &&
           !deadlinePassed(widget.assignment)) {
         final clipboard = (event as web.ClipboardEvent).clipboardData;
-        if (clipboard?.getData('text/plain').isNotEmpty ?? false) recordPaste();
+        final text = clipboard?.getData('text/plain') ?? '';
+        if (text.isNotEmpty) recordPaste(text);
       }
     }).toJS;
     web.document.addEventListener('paste', pasteListener);
@@ -86,8 +88,13 @@ class _SubmissionFormState extends State<SubmissionForm>
     });
   }
 
-  void recordPaste() {
+  void recordPaste(String text) {
     pasteCount++;
+    final normalized = text.replaceAll('\r\n', '\n').trim();
+    if (normalized.isNotEmpty) {
+      if (pasteSamples.length == 20) pasteSamples.removeAt(0);
+      pasteSamples.add(String.fromCharCodes(normalized.runes.take(240)));
+    }
     web.window.sessionStorage.setItem(pasteKey, '$pasteCount');
     record('Code pasted into the editor');
   }
@@ -106,7 +113,7 @@ class _SubmissionFormState extends State<SubmissionForm>
       text: answer.text.replaceRange(start, end, text),
       selection: TextSelection.collapsed(offset: start + text.length),
     );
-    recordPaste();
+    recordPaste(text);
     codeFocus.requestFocus();
   });
 
@@ -316,7 +323,10 @@ class _SubmissionFormState extends State<SubmissionForm>
                           'reflection': reflection.text,
                           'events': events,
                           'tab_switches': tabSwitches,
-                          if (coding) 'paste_count': pasteCount,
+                          if (coding) ...{
+                            'paste_count': pasteCount,
+                            'paste_samples': pasteSamples,
+                          },
                         });
                         web.window.sessionStorage.removeItem(switchKey);
                         web.window.sessionStorage.removeItem(pasteKey);

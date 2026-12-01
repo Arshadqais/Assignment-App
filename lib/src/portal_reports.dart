@@ -236,8 +236,209 @@ class MarksCard extends StatelessWidget {
             semanticsLabel: 'Final marks',
             semanticsValue: '$percent percent',
           ),
+          const SizedBox(height: 6),
+          TextButton.icon(
+            icon: const Icon(Icons.description_outlined),
+            label: const Text('View details'),
+            onPressed: () {
+              final details = api('mark-details/${submission['id']}');
+              showDialog<void>(
+                context: context,
+                builder: (_) => MarksDetailsDialog(
+                  name: submission['title'] as String,
+                  details: details,
+                ),
+              );
+            },
+          ),
         ],
       ),
     );
   }
+}
+
+class MarksDetailsDialog extends StatelessWidget {
+  const MarksDetailsDialog({
+    super.key,
+    required this.name,
+    required this.details,
+  });
+
+  final String name;
+  final Future<Json> details;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(name),
+    scrollable: true,
+    content: SizedBox(
+      width: 560,
+      child: FutureBuilder<Json>(
+        future: details,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Text(
+              snapshot.error.toString().replaceFirst('Exception: ', ''),
+            );
+          }
+          final data = snapshot.data;
+          if (data == null) return const LinearProgressIndicator();
+          final findings = rows(data['findings']);
+          final syntax = data['syntax'] as String?;
+          final similarity = data['similarity'] as Json?;
+          final pastes = data['paste_count'] as int;
+          final pasteLocations = rows(data['paste_locations']);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FindingsSection(
+                label: 'Errors and missing evidence',
+                icon: Icons.error_outline,
+                foreground: const Color(0xffa51f35),
+                background: const Color(0xffffedf0),
+                children: [
+                  if (syntax != null) SelectableText(syntax),
+                  if (findings.isEmpty && syntax == null)
+                    const Text('No specific errors recorded.'),
+                  for (final finding in findings)
+                    if (finding['issue'] != syntax)
+                      FindingExcerpt(
+                        location: finding['location'] as String,
+                        excerpt: finding['issue'] as String,
+                      ),
+                ],
+              ),
+              FindingsSection(
+                label: 'Peer similarity',
+                icon: Icons.compare_arrows,
+                foreground: const Color(0xff6336a4),
+                background: const Color(0xfff3ecff),
+                children: [
+                  if (similarity == null)
+                    const Text('No other submissions for this assessment.')
+                  else ...[
+                    Text(
+                      "${similarity['percent']}% highest overlap · ${similarity['compared']} submissions checked",
+                    ),
+                    if (similarity['student'] case final String student)
+                      Text('Closest peer: $student'),
+                    for (final location in rows(similarity['locations']))
+                      FindingExcerpt(
+                        location: "Line ${location['line']}",
+                        excerpt: location['excerpt'] as String,
+                      ),
+                    const Text(
+                      'Shared excerpts show where wording or code overlaps.',
+                    ),
+                  ],
+                ],
+              ),
+              FindingsSection(
+                label: 'Recorded code pastes',
+                icon: Icons.content_paste,
+                foreground: const Color(0xff8e4807),
+                background: const Color(0xfffff2db),
+                children: [
+                  Text(
+                    pastes == 0
+                        ? 'No code pastes recorded.'
+                        : 'Paste events: $pastes',
+                  ),
+                  for (final location in pasteLocations)
+                    FindingExcerpt(
+                      location: location['line'] == location['end_line']
+                          ? "Line ${location['line']}"
+                          : "Lines ${location['line']}–${location['end_line']}",
+                      excerpt: location['excerpt'] as String,
+                    ),
+                  if (pastes > 0 && pasteLocations.isEmpty)
+                    const Text(
+                      'Paste locations are unavailable for this submission.',
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Close'),
+      ),
+    ],
+  );
+}
+
+class FindingsSection extends StatelessWidget {
+  const FindingsSection({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.foreground,
+    required this.background,
+    required this.children,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color foreground;
+  final Color background;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: background,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: foreground.withValues(alpha: .25)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, color: foreground, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: foreground,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        ...children,
+      ],
+    ),
+  );
+}
+
+class FindingExcerpt extends StatelessWidget {
+  const FindingExcerpt({
+    super.key,
+    required this.location,
+    required this.excerpt,
+  });
+  final String location;
+  final String excerpt;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(location, style: const TextStyle(fontWeight: FontWeight.w700)),
+        SelectableText(excerpt),
+      ],
+    ),
+  );
 }
