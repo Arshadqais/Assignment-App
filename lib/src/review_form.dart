@@ -77,7 +77,7 @@ class SubmissionReport extends StatelessWidget {
           ),
           if (codeLanguages.contains(assignment['kind']))
             Text(
-              'Recorded code pastes: ${submission['paste_count'] ?? 0}',
+              'Recorded answer pastes: ${submission['paste_count'] ?? 0}',
               style: (submission['paste_count'] as int? ?? 0) > 0
                   ? const TextStyle(color: warning, fontWeight: FontWeight.w800)
                   : null,

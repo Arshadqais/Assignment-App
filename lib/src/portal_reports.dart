@@ -173,6 +173,7 @@ class PortalReportView extends StatelessWidget {
             const Panel(child: Text('Released marks will appear here.')),
           for (final submission in released.reversed)
             MarksCard(
+              key: ValueKey(submission['id']),
               submission: submission,
               className:
                   classes[byId[submission['assignment']]?['class_id']]
@@ -185,7 +186,7 @@ class PortalReportView extends StatelessWidget {
   }
 }
 
-class MarksCard extends StatelessWidget {
+class MarksCard extends StatefulWidget {
   const MarksCard({
     super.key,
     required this.submission,
@@ -197,22 +198,27 @@ class MarksCard extends StatelessWidget {
   final bool teacher;
 
   @override
+  State<MarksCard> createState() => _MarksCardState();
+}
+
+class _MarksCardState extends State<MarksCard> {
+  Future<Json>? details;
+
+  @override
   Widget build(BuildContext context) {
+    final submission = widget.submission;
     final grade = submission['released'] as Json;
-    final raw = (grade['scores'] as List).cast<int>().fold(
-      0,
-      (total, score) => total + score,
-    );
+    final criteria = rows(grade['rubric']);
+    final scores = (grade['scores'] as List).cast<int>();
+    final raw = scores.fold(0, (total, score) => total + score);
     final score = grade['final_score'] as int? ?? raw;
-    final maximum = rows(
-      grade['rubric'],
-    ).fold(0, (total, row) => total + (row['points'] as int));
+    final maximum = criteria.fold(0, (total, row) => total + (row['points'] as int));
     final fraction = maximum == 0 ? 0.0 : (score / maximum).clamp(0.0, 1.0);
     final passed = fraction >= .5;
     final color = passed ? const Color(0xff167447) : const Color(0xffbd283a);
     final parts = [
-      if (className != null) className!,
-      if (teacher) submission['student'] as String,
+      if (widget.className case final String className) className,
+      if (widget.teacher) submission['student'] as String,
     ];
     final percent = (fraction * 100).toStringAsFixed(fraction == 1 ? 0 : 1);
     return Panel(
@@ -237,19 +243,50 @@ class MarksCard extends StatelessWidget {
             semanticsValue: '$percent percent',
           ),
           const SizedBox(height: 6),
-          TextButton.icon(
-            icon: const Icon(Icons.description_outlined),
-            label: const Text('View details'),
-            onPressed: () {
-              final details = api('mark-details/${submission['id']}');
-              showDialog<void>(
-                context: context,
-                builder: (_) => MarksDetailsDialog(
-                  name: submission['title'] as String,
-                  details: details,
-                ),
-              );
+          if (grade['match_percent'] case final num match)
+            Text('Reference and rubric score before deductions: $match%'),
+          if (grade['reference_coverage_percent'] case final num coverage)
+            Text('Teacher solution term coverage: $coverage%'),
+          if (grade['feedback'] case final String feedback) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Grading feedback',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            SelectableText(feedback),
+          ],
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('CLO marks, errors and similarity'),
+            onExpansionChanged: (expanded) {
+              if (expanded) {
+                setState(() {
+                  details = api('mark-details/${submission['id']}');
+                });
+              }
             },
+            children: [
+              for (final (index, row) in criteria.indexed)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(row['clo'] as String),
+                  trailing: Text("${scores[index]} / ${row['points']}"),
+                ),
+              if (grade['deduction'] case final int deduction
+                  when deduction > 0)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Tab switch deduction'),
+                  trailing: Text('−$deduction'),
+                ),
+              if (details case final Future<Json> result)
+                MarksDetails(
+                  details: result,
+                  showCoverage: grade['reference_coverage_percent'] == null,
+                ),
+            ],
           ),
         ],
       ),
@@ -257,117 +294,106 @@ class MarksCard extends StatelessWidget {
   }
 }
 
-class MarksDetailsDialog extends StatelessWidget {
-  const MarksDetailsDialog({
+class MarksDetails extends StatelessWidget {
+  const MarksDetails({
     super.key,
-    required this.name,
     required this.details,
+    required this.showCoverage,
   });
 
-  final String name;
   final Future<Json> details;
+  final bool showCoverage;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(name),
-    scrollable: true,
-    content: SizedBox(
-      width: 560,
-      child: FutureBuilder<Json>(
-        future: details,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return Text(
-              snapshot.error.toString().replaceFirst('Exception: ', ''),
-            );
-          }
-          final data = snapshot.data;
-          if (data == null) return const LinearProgressIndicator();
-          final findings = rows(data['findings']);
-          final syntax = data['syntax'] as String?;
-          final similarity = data['similarity'] as Json?;
-          final pastes = data['paste_count'] as int;
-          final pasteLocations = rows(data['paste_locations']);
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) => FutureBuilder<Json>(
+    future: details,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return Text(snapshot.error.toString().replaceFirst('Exception: ', ''));
+      }
+      final data = snapshot.data;
+      if (data == null) return const LinearProgressIndicator();
+      final findings = rows(data['findings']);
+      final syntax = data['syntax'] as String?;
+      final similarity = data['similarity'] as Json?;
+      final pastes = data['paste_count'] as int;
+      final pasteLocations = rows(data['paste_locations']);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (showCoverage && data['reference_coverage_percent'] is num)
+            Text(
+              "Teacher solution term coverage: ${data['reference_coverage_percent']}%",
+            ),
+          FindingsSection(
+            label: 'Errors and missing evidence',
+            icon: Icons.error_outline,
+            foreground: const Color(0xffa51f35),
+            background: const Color(0xffffedf0),
             children: [
-              FindingsSection(
-                label: 'Errors and missing evidence',
-                icon: Icons.error_outline,
-                foreground: const Color(0xffa51f35),
-                background: const Color(0xffffedf0),
-                children: [
-                  if (syntax != null) SelectableText(syntax),
-                  if (findings.isEmpty && syntax == null)
-                    const Text('No specific errors recorded.'),
-                  for (final finding in findings)
-                    if (finding['issue'] != syntax)
-                      FindingExcerpt(
-                        location: finding['location'] as String,
-                        excerpt: finding['issue'] as String,
-                      ),
-                ],
-              ),
-              FindingsSection(
-                label: 'Peer similarity',
-                icon: Icons.compare_arrows,
-                foreground: const Color(0xff6336a4),
-                background: const Color(0xfff3ecff),
-                children: [
-                  if (similarity == null)
-                    const Text('No other submissions for this assessment.')
-                  else ...[
-                    Text(
-                      "${similarity['percent']}% highest overlap · ${similarity['compared']} submissions checked",
-                    ),
-                    if (similarity['student'] case final String student)
-                      Text('Closest peer: $student'),
-                    for (final location in rows(similarity['locations']))
-                      FindingExcerpt(
-                        location: "Line ${location['line']}",
-                        excerpt: location['excerpt'] as String,
-                      ),
-                    const Text(
-                      'Shared excerpts show where wording or code overlaps.',
-                    ),
-                  ],
-                ],
-              ),
-              FindingsSection(
-                label: 'Recorded code pastes',
-                icon: Icons.content_paste,
-                foreground: const Color(0xff8e4807),
-                background: const Color(0xfffff2db),
-                children: [
-                  Text(
-                    pastes == 0
-                        ? 'No code pastes recorded.'
-                        : 'Paste events: $pastes',
+              if (syntax != null) SelectableText(syntax),
+              if (findings.isEmpty && syntax == null)
+                const Text('No specific errors recorded.'),
+              for (final finding in findings)
+                if (finding['issue'] != syntax)
+                  FindingExcerpt(
+                    location: finding['location'] as String,
+                    excerpt: finding['issue'] as String,
                   ),
-                  for (final location in pasteLocations)
-                    FindingExcerpt(
-                      location: location['line'] == location['end_line']
-                          ? "Line ${location['line']}"
-                          : "Lines ${location['line']}–${location['end_line']}",
-                      excerpt: location['excerpt'] as String,
-                    ),
-                  if (pastes > 0 && pasteLocations.isEmpty)
-                    const Text(
-                      'Paste locations are unavailable for this submission.',
-                    ),
-                ],
-              ),
             ],
-          );
-        },
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Close'),
-      ),
-    ],
+          ),
+          FindingsSection(
+            label: 'Peer similarity and possible copying',
+            icon: Icons.compare_arrows,
+            foreground: const Color(0xff6336a4),
+            background: const Color(0xfff3ecff),
+            children: [
+              if (similarity == null)
+                const Text('No other submissions for this assessment.')
+              else ...[
+                Text(
+                  "${similarity['percent']}% highest overlap · ${similarity['compared']} submissions checked",
+                ),
+                if (similarity['student'] case final String student)
+                  Text('Closest peer: $student'),
+                for (final location in rows(similarity['locations']))
+                  FindingExcerpt(
+                    location: "Line ${location['line']}",
+                    excerpt: location['excerpt'] as String,
+                  ),
+                const Text(
+                  'Shared wording or code is a signal for teacher review. The similarity score does not deduct marks.',
+                ),
+              ],
+            ],
+          ),
+          FindingsSection(
+            label: 'Recorded answer pastes',
+            icon: Icons.content_paste,
+            foreground: const Color(0xff8e4807),
+            background: const Color(0xfffff2db),
+            children: [
+              Text(
+                pastes == 0
+                    ? 'No answer pastes recorded.'
+                    : 'Paste events: $pastes',
+              ),
+              for (final location in pasteLocations)
+                FindingExcerpt(
+                  location: location['line'] == location['end_line']
+                      ? "Line ${location['line']}"
+                      : "Lines ${location['line']}–${location['end_line']}",
+                  excerpt: location['excerpt'] as String,
+                ),
+              if (pastes > 0 && pasteLocations.isEmpty)
+                const Text(
+                  'Paste locations are unavailable for this submission.',
+                ),
+            ],
+          ),
+        ],
+      );
+    },
   );
 }
 

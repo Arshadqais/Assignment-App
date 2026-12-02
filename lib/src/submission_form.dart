@@ -17,7 +17,7 @@ class SubmissionForm extends StatefulWidget {
 class _SubmissionFormState extends State<SubmissionForm>
     with RequestState<SubmissionForm> {
   final answer = TextEditingController();
-  final codeFocus = FocusNode();
+  final answerFocus = FocusNode();
   final reflection = TextEditingController();
   final events = <String>[];
   String? diagnostic;
@@ -58,8 +58,7 @@ class _SubmissionFormState extends State<SubmissionForm>
     pasteCount =
         int.tryParse(web.window.sessionStorage.getItem(pasteKey) ?? '') ?? 0;
     pasteListener = ((web.Event event) {
-      if (coding &&
-          codeFocus.hasFocus &&
+      if (answerFocus.hasFocus &&
           !submitting &&
           !deadlinePassed(widget.assignment)) {
         final clipboard = (event as web.ClipboardEvent).clipboardData;
@@ -74,7 +73,7 @@ class _SubmissionFormState extends State<SubmissionForm>
   void dispose() {
     web.document.removeEventListener('visibilitychange', visibility);
     web.document.removeEventListener('paste', pasteListener);
-    codeFocus.dispose();
+    answerFocus.dispose();
     for (final field in [answer, reflection]) {
       field.dispose();
     }
@@ -96,7 +95,7 @@ class _SubmissionFormState extends State<SubmissionForm>
       pasteSamples.add(String.fromCharCodes(normalized.runes.take(240)));
     }
     web.window.sessionStorage.setItem(pasteKey, '$pasteCount');
-    record('Code pasted into the editor');
+    record('Text pasted into the answer editor');
   }
 
   Future<void> pasteCode() => run(() async {
@@ -114,7 +113,7 @@ class _SubmissionFormState extends State<SubmissionForm>
       selection: TextSelection.collapsed(offset: start + text.length),
     );
     recordPaste(text);
-    codeFocus.requestFocus();
+    answerFocus.requestFocus();
   });
 
   void pickImage() {
@@ -159,15 +158,15 @@ class _SubmissionFormState extends State<SubmissionForm>
             '$language · ${assessmentDeadlineLabel(context, widget.assignment)}',
           ),
           if (closed) const Text('The submission deadline has passed.'),
-          if (coding) Text('Code pastes recorded: $pasteCount'),
+          Text('Answer pastes recorded: $pasteCount'),
           Text(
             'Tab switches: $tabSwitches · 1 mark deducted per switch',
             style: const TextStyle(color: muted),
           ),
           Text(
-            rows(
-              widget.assignment['rubric'],
-            ).map((row) => row['clo']).join(' · '),
+            rows(widget.assignment['rubric'])
+                .map((row) => row['clo'])
+                .join(' · '),
           ),
           const SizedBox(height: 12),
           SegmentedButton<bool>(
@@ -195,7 +194,7 @@ class _SubmissionFormState extends State<SubmissionForm>
               answer,
               lines: 9,
               code: coding,
-              focusNode: coding ? codeFocus : null,
+              focusNode: answerFocus,
             ),
             if (language == 'Java')
               const Text(
@@ -323,10 +322,8 @@ class _SubmissionFormState extends State<SubmissionForm>
                           'reflection': reflection.text,
                           'events': events,
                           'tab_switches': tabSwitches,
-                          if (coding) ...{
-                            'paste_count': pasteCount,
-                            'paste_samples': pasteSamples,
-                          },
+                          'paste_count': pasteCount,
+                          'paste_samples': pasteSamples,
                         });
                         web.window.sessionStorage.removeItem(switchKey);
                         web.window.sessionStorage.removeItem(pasteKey);

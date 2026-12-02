@@ -20,6 +20,22 @@ docker run --rm -v "$PWD:/app" -w /app instrumentisto/flutter:3.38.9 \
   bash -lc 'flutter pub get --enforce-lockfile && flutter analyze && flutter build web --no-web-resources-cdn'
 ```
 
+## Run on macOS
+
+Install [Flutter 3.38.9](https://docs.flutter.dev/install/archive) for your Mac's processor and add its `bin` directory to your shell's `PATH`. With [Homebrew](https://brew.sh/) installed, install Python and Tesseract:
+
+```sh
+brew install python tesseract
+git clone https://github.com/Arshadqais/Assignment-App.git
+cd Assignment-App
+flutter pub get --enforce-lockfile
+flutter analyze
+flutter build web --no-web-resources-cdn
+python3 server.py
+```
+
+Open `http://127.0.0.1:8080` in your browser and register separate teacher and student accounts. Start Docker Desktop and prepare the images below if you want to run code submissions. Fallback grading works without an OpenAI key.
+
 ## Enable code runners
 
 Start Docker Desktop on macOS or your local Docker daemon on Linux. From the project folder, prepare the languages you plan to run:
@@ -38,13 +54,13 @@ Use standalone programs with standard libraries. Java submissions use `Main.java
 
 Deadlines are selected and displayed in the browser’s local time zone and stored in UTC. The server closes submissions when the assessment deadline passes. Older assignments with no deadline stay open.
 
-Students can use **Paste code** in the editor. Supported browser paste events in the editor also add to the activity count. The teacher sees the recorded count and activity, and the app does not store clipboard contents separately. Paste events do not deduct marks.
+Students can use **Paste code** in the code editor. Supported browser paste events in written, quiz, and code answer editors add to the activity count. The submission records a paste excerpt when it can locate the sample uniquely in the final answer. Paste events do not deduct marks.
 
 ## Review and reports
 
-The teacher review queue highlights submissions with recorded code pastes in red. Open a submission for its similarity breakdown, submission timestamp, and time from first opening the assessment to submitting it. This elapsed time includes time spent away from the assessment. Older submissions without an open timestamp show unavailable time.
+The teacher review queue highlights submissions with recorded pastes in red. Open a submission for its similarity breakdown, submission timestamp, and time from first opening the assessment to submitting it. This elapsed time includes time spent away from the assessment. Older submissions with no recorded open time show it as unavailable.
 
-Both portals have a drawer for Classes, Assessment Summary, Marks, Feedback or Submission Reports, and Sign out. Assessment Summary shows publication, deadline, and submission date and time. Marks uses the released score after deductions. Choose **View details** for color-coded errors, peer overlap and recorded paste excerpts. Students see details for their own submissions, and peer names are visible only to the class teacher. Paste locations are available when a recorded sample uniquely matches the submitted code. The prototype displays scores at or above 50% in green and lower scores in red.
+Open **Marks** from the student drawer to see the final score, the grade before deductions, coverage of terms in the teacher's solution, and grading feedback for each submission. Expand **CLO marks, errors and similarity** for points earned per criterion, any tab-switch deduction, errors, missing evidence, recorded pastes, and matching excerpts from the student's own answer. Peer similarity compares submissions for the same assessment and flags overlap for review. It does not deduct points. Peer names are visible only to the teacher.
 
 The Flutter frontend has 15 Dart files under `lib/`. `lib/main.dart` starts the app, and `lib/src/` contains the screens, reports, theme, and API code.
 

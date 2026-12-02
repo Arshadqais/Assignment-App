@@ -217,13 +217,14 @@ def auto_grade(assignment, submission):
     return grade
 
 
-def release_grade(grade, assignment, tab_switches):
+def release_grade(grade, assignment, tab_switches, answer):
     base = sum(grade["scores"])
     maximum = sum(row["points"] for row in assignment["rubric"])
     deduction = min(base, tab_switches)
     return {
         "scores": grade["scores"],
         "match_percent": round(100 * base / maximum, 1),
+        "reference_coverage_percent": round(100 * reference_coverage(assignment, answer), 1),
         "tab_switches": tab_switches,
         "deduction": deduction,
         "final_score": base - deduction,
@@ -601,6 +602,7 @@ class Handler(SimpleHTTPRequestHandler):
             peer.pop("phrases", None)
         grade = submission["draft"]
         self.reply({
+            "reference_coverage_percent": round(100 * reference_coverage(assignment, submission["answer"]), 1),
             "findings": grade.get("findings", []),
             "syntax": grade.get("syntax"),
             "similarity": peer,
@@ -746,9 +748,8 @@ class Handler(SimpleHTTPRequestHandler):
         if type(tab_switches) is not int or not 0 <= tab_switches <= 2**31 - 1:
             raise ValueError("Invalid tab switch count.")
         paste_count = data.get("paste_count", 0)
-        if (type(paste_count) is not int or not 0 <= paste_count <= 2**31 - 1
-                or (paste_count and assignment["kind"] not in RUNNERS)):
-            raise ValueError("Invalid code paste count.")
+        if type(paste_count) is not int or not 0 <= paste_count <= 2**31 - 1:
+            raise ValueError("Invalid answer paste count.")
         answer = required(data, "answer", preserve=True)
         locations = paste_locations(answer, data.get("paste_samples", []), paste_count)
         submission = {
@@ -760,7 +761,7 @@ class Handler(SimpleHTTPRequestHandler):
         }
         grade = auto_grade(assignment, submission)
         submission["draft"] = grade
-        submission["released"] = release_grade(grade, assignment, tab_switches)
+        submission["released"] = release_grade(grade, assignment, tab_switches, answer)
         with LOCK:
             store = read_store()
             store["submissions"].append(submission)
