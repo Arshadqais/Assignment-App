@@ -17,9 +17,11 @@ part 'src/class_dialog.dart';
 part 'src/form_widgets.dart';
 part 'src/publish_form.dart';
 part 'src/submission_form.dart';
+part 'src/code_suggestions.dart';
 part 'src/review_form.dart';
 part 'src/feedback_view.dart';
 part 'src/portal_reports.dart';
+part 'src/annotated_answer.dart';
 
 void main() => runApp(const AssignmentApp());
 

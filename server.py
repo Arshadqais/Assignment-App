@@ -245,7 +245,9 @@ def shared_excerpt_locations(answer, phrases, coding):
         phrase = " ".join(token_value(token, coding) for token in window)
         if phrase in remaining:
             start, end = window[0].start(), window[-1].end()
-            locations.append({"line": 1 + answer.count("\n", 0, start), "excerpt": answer[start:end][:200]})
+            excerpt = answer[start:end][:200]
+            line = 1 + answer.count("\n", 0, start)
+            locations.append({"line": line, "end_line": line + excerpt.count("\n"), "excerpt": excerpt})
             remaining.remove(phrase)
     return locations
 
@@ -602,6 +604,8 @@ class Handler(SimpleHTTPRequestHandler):
             peer.pop("phrases", None)
         grade = submission["draft"]
         self.reply({
+            "answer": submission["answer"],
+            "kind": assignment["kind"],
             "reference_coverage_percent": round(100 * reference_coverage(assignment, submission["answer"]), 1),
             "findings": grade.get("findings", []),
             "syntax": grade.get("syntax"),

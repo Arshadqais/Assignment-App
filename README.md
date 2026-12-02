@@ -54,13 +54,13 @@ Use standalone programs with standard libraries. Java submissions use `Main.java
 
 Deadlines are selected and displayed in the browser’s local time zone and stored in UTC. The server closes submissions when the assessment deadline passes. Older assignments with no deadline stay open.
 
-Students can use **Paste code** in the code editor. Supported browser paste events in written, quiz, and code answer editors add to the activity count. The submission records a paste excerpt when it can locate the sample uniquely in the final answer. Paste events do not deduct marks.
+The code editor suggests language-specific completions as you type. In Python, type `p` for `print()` or `f` for `for`, then select the suggestion. Students can use **Paste code** in the code editor. Supported browser paste events in written, quiz, and code answer editors add to the activity count. The submission records a paste excerpt when it can locate the sample uniquely in the final answer. Paste events do not deduct marks.
 
 ## Review and reports
 
 The teacher review queue highlights submissions with recorded pastes in red. Open a submission for its similarity breakdown, submission timestamp, and time from first opening the assessment to submitting it. This elapsed time includes time spent away from the assessment. Older submissions with no recorded open time show it as unavailable.
 
-Open **Marks** from the student drawer to see the final score, the grade before deductions, coverage of terms in the teacher's solution, and grading feedback for each submission. Expand **CLO marks, errors and similarity** for points earned per criterion, any tab-switch deduction, errors, missing evidence, recorded pastes, and matching excerpts from the student's own answer. Peer similarity compares submissions for the same assessment and flags overlap for review. It does not deduct points. Peer names are visible only to the teacher.
+Open **Marks** from the student drawer to see the final score, the grade before deductions, coverage of terms in the teacher's solution, and grading feedback for each submission. Click **Feedback** beside the score for points earned per criterion, deductions, and the submitted answer with numbered lines. Red marks errors with a known line, purple marks peer overlap, and amber marks recorded pastes. The feedback also lists missing evidence and matching excerpts. Peer similarity compares submissions for the same assessment and flags overlap for review. It does not deduct points. Peer names are visible only to the teacher.
 
 The Flutter frontend has 15 Dart files under `lib/`. `lib/main.dart` starts the app, and `lib/src/` contains the screens, reports, theme, and API code.
 

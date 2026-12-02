@@ -186,7 +186,7 @@ class PortalReportView extends StatelessWidget {
   }
 }
 
-class MarksCard extends StatefulWidget {
+class MarksCard extends StatelessWidget {
   const MarksCard({
     super.key,
     required this.submission,
@@ -198,27 +198,22 @@ class MarksCard extends StatefulWidget {
   final bool teacher;
 
   @override
-  State<MarksCard> createState() => _MarksCardState();
-}
-
-class _MarksCardState extends State<MarksCard> {
-  Future<Json>? details;
-
-  @override
   Widget build(BuildContext context) {
-    final submission = widget.submission;
     final grade = submission['released'] as Json;
     final criteria = rows(grade['rubric']);
     final scores = (grade['scores'] as List).cast<int>();
     final raw = scores.fold(0, (total, score) => total + score);
     final score = grade['final_score'] as int? ?? raw;
-    final maximum = criteria.fold(0, (total, row) => total + (row['points'] as int));
+    final maximum = criteria.fold(
+      0,
+      (total, row) => total + (row['points'] as int),
+    );
     final fraction = maximum == 0 ? 0.0 : (score / maximum).clamp(0.0, 1.0);
     final passed = fraction >= .5;
     final color = passed ? const Color(0xff167447) : const Color(0xffbd283a);
     final parts = [
-      if (widget.className case final String className) className,
-      if (widget.teacher) submission['student'] as String,
+      if (className case final String name) name,
+      if (teacher) submission['student'] as String,
     ];
     final percent = (fraction * 100).toStringAsFixed(fraction == 1 ? 0 : 1);
     return Panel(
@@ -228,9 +223,60 @@ class _MarksCardState extends State<MarksCard> {
           title(submission['title'] as String),
           if (parts.isNotEmpty) Text(parts.join(' · ')),
           const SizedBox(height: 10),
-          Text(
-            '$percent% · $score / $maximum · ${passed ? 'Passed' : 'Failed'}',
-            style: TextStyle(color: color, fontWeight: FontWeight.w800),
+          Wrap(
+            spacing: 16,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                '$percent% · $score / $maximum · ${passed ? 'Passed' : 'Failed'}',
+                style: TextStyle(color: color, fontWeight: FontWeight.w800),
+              ),
+              FilledButton.tonalIcon(
+                icon: const Icon(Icons.rate_review_outlined),
+                label: const Text('Feedback'),
+                onPressed: () {
+                  final details = api('mark-details/${submission['id']}');
+                  showDialog<void>(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      scrollable: true,
+                      title: Text("${submission['title']} · Feedback"),
+                      content: SizedBox(
+                        width: 680,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final (index, row) in criteria.indexed)
+                              ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(row['clo'] as String),
+                                trailing: Text(
+                                  "${scores[index]} / ${row['points']}",
+                                ),
+                              ),
+                            if (grade['deduction'] case final int deduction
+                                when deduction > 0)
+                              Text('Tab switch deduction · −$deduction marks'),
+                            MarksDetails(
+                              details: details,
+                              showCoverage:
+                                  grade['reference_coverage_percent'] == null,
+                            ),
+                          ],
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: const Text('Close'),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
           ),
           const SizedBox(height: 7),
           LinearProgressIndicator(
@@ -255,39 +301,6 @@ class _MarksCardState extends State<MarksCard> {
             ),
             SelectableText(feedback),
           ],
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            title: const Text('CLO marks, errors and similarity'),
-            onExpansionChanged: (expanded) {
-              if (expanded) {
-                setState(() {
-                  details = api('mark-details/${submission['id']}');
-                });
-              }
-            },
-            children: [
-              for (final (index, row) in criteria.indexed)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(row['clo'] as String),
-                  trailing: Text("${scores[index]} / ${row['points']}"),
-                ),
-              if (grade['deduction'] case final int deduction
-                  when deduction > 0)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Tab switch deduction'),
-                  trailing: Text('−$deduction'),
-                ),
-              if (details case final Future<Json> result)
-                MarksDetails(
-                  details: result,
-                  showCoverage: grade['reference_coverage_percent'] == null,
-                ),
-            ],
-          ),
         ],
       ),
     );
@@ -324,6 +337,15 @@ class MarksDetails extends StatelessWidget {
           if (showCoverage && data['reference_coverage_percent'] is num)
             Text(
               "Teacher solution term coverage: ${data['reference_coverage_percent']}%",
+            ),
+          if (data['answer'] case final String answer)
+            AnnotatedAnswer(
+              answer: answer,
+              coding: codeLanguages.contains(data['kind']),
+              syntax: syntax,
+              findings: findings,
+              peerLocations: rows(similarity?['locations'] ?? []),
+              pasteLocations: pasteLocations,
             ),
           FindingsSection(
             label: 'Errors and missing evidence',

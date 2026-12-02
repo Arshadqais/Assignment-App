@@ -164,9 +164,9 @@ class _SubmissionFormState extends State<SubmissionForm>
             style: const TextStyle(color: muted),
           ),
           Text(
-            rows(widget.assignment['rubric'])
-                .map((row) => row['clo'])
-                .join(' · '),
+            rows(
+              widget.assignment['rubric'],
+            ).map((row) => row['clo']).join(' · '),
           ),
           const SizedBox(height: 12),
           SegmentedButton<bool>(
@@ -196,6 +196,12 @@ class _SubmissionFormState extends State<SubmissionForm>
               code: coding,
               focusNode: answerFocus,
             ),
+            if (coding)
+              CodeSuggestions(
+                language: language,
+                controller: answer,
+                editorFocus: answerFocus,
+              ),
             if (language == 'Java')
               const Text(
                 'Use a Main class with a public static void main method.',
