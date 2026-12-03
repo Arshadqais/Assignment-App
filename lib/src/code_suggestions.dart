@@ -86,20 +86,24 @@ class CodeSuggestions extends StatelessWidget {
       if (match == null) return const SizedBox.shrink();
       final prefix = match[0]!.toLowerCase();
       final words = _words[language] ?? const <String>[];
-      final suggestions = words.where(
-        (word) =>
-            word.toLowerCase().startsWith(prefix) &&
-            word.toLowerCase() != prefix,
-      ).toList();
+      final suggestions = words
+          .where(
+            (word) =>
+                word.toLowerCase().startsWith(prefix) &&
+                word.toLowerCase() != prefix,
+          )
+          .toList();
       final suffix = _suffix.firstMatch(value.text.substring(caret))!.end;
       final end = caret + suffix;
       final correction = <String>[];
       if (suffix == 0 && suggestions.isEmpty && !words.contains(prefix)) {
-        correction.addAll(words.where((word) {
-          final keyword = word.toLowerCase().split('(').first;
-          return _prefix.stringMatch(keyword) == keyword &&
-              _isTypo(prefix, keyword);
-        }));
+        correction.addAll(
+          words.where((word) {
+            final keyword = word.toLowerCase().split('(').first;
+            return _prefix.stringMatch(keyword) == keyword &&
+                _isTypo(prefix, keyword);
+          }),
+        );
       }
       final autoCorrect = correction.length == 1;
       if (autoCorrect) suggestions.add(correction.single);
