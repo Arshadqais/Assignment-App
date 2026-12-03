@@ -22,29 +22,8 @@ part 'src/review_form.dart';
 part 'src/feedback_view.dart';
 part 'src/portal_reports.dart';
 part 'src/annotated_answer.dart';
+part 'src/assignment_app.dart';
+part 'src/code_completion.dart';
+part 'src/peer_comparison.dart';
 
 void main() => runApp(const AssignmentApp());
-
-class AssignmentApp extends StatelessWidget {
-  const AssignmentApp({super.key});
-
-  @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Assignment Studio',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: accent, primary: accent),
-      scaffoldBackgroundColor: canvas,
-      textTheme: ThemeData.light().textTheme.apply(
-        bodyColor: ink,
-        displayColor: ink,
-      ),
-      inputDecorationTheme: const InputDecorationTheme(
-        border: OutlineInputBorder(),
-        filled: true,
-        fillColor: Color(0xfffbfcfa),
-      ),
-    ),
-    home: const Studio(),
-  );
-}

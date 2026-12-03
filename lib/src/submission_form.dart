@@ -231,25 +231,21 @@ class _SubmissionFormState extends State<SubmissionForm>
           ] else if (instructions || quiz || closed)
             SelectableText(widget.assignment['prompt'] as String),
           if (!instructions && !closed) ...[
-            KeyedSubtree(
-              key: ValueKey(active),
-              child: field(
-                coding
-                    ? '$language source'
-                    : quiz
+            if (coding)
+              CodeEditor(
+                key: ValueKey(active),
+                language: language,
+                controller: answer,
+                editorFocus: answerFocus,
+              )
+            else
+              field(
+                quiz
                     ? 'Quiz answers'
                     : 'Written answer or corrected transcription',
                 answer,
                 lines: 9,
-                code: coding,
                 focusNode: answerFocus,
-              ),
-            ),
-            if (coding)
-              CodeSuggestions(
-                language: language,
-                controller: answer,
-                editorFocus: answerFocus,
               ),
             if (language == 'Java')
               const Text(

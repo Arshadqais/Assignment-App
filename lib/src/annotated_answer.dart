@@ -3,7 +3,8 @@ part of '../main.dart';
 enum AnswerAnnotation {
   error('Error', Color(0xffa51f35), Color(0xffffedf0)),
   peer('Peer overlap', Color(0xff6336a4), Color(0xfff3ecff)),
-  paste('Recorded paste', Color(0xff8e4807), Color(0xfffff2db));
+  paste('Recorded paste', Color(0xff8e4807), Color(0xfffff2db)),
+  comparison('Matched in comparison', Color(0xff006863), Color(0xffd7f4ef));
 
   const AnswerAnnotation(this.label, this.foreground, this.background);
 
@@ -31,6 +32,7 @@ class AnnotatedAnswer extends StatelessWidget {
     required this.findings,
     required this.peerLocations,
     required this.pasteLocations,
+    this.comparison = false,
   });
 
   final String answer;
@@ -39,6 +41,7 @@ class AnnotatedAnswer extends StatelessWidget {
   final List<Json> findings;
   final List<Json> peerLocations;
   final List<Json> pasteLocations;
+  final bool comparison;
 
   // Matches Python and grader line references plus compiler file locations.
   static final _diagnosticLines = RegExp(
@@ -53,7 +56,9 @@ class AnnotatedAnswer extends StatelessWidget {
   Widget build(BuildContext context) {
     final lines = answer.split('\n');
     const error = AnswerAnnotation.error;
-    const peer = AnswerAnnotation.peer;
+    final peer = comparison
+        ? AnswerAnnotation.comparison
+        : AnswerAnnotation.peer;
     const paste = AnswerAnnotation.paste;
     final annotations = <int, Set<AnswerAnnotation>>{};
 
@@ -100,7 +105,7 @@ class AnnotatedAnswer extends StatelessWidget {
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final item in AnswerAnnotation.values) item.badge(),
+              for (final item in [error, peer, paste]) item.badge(),
             ],
           ),
           const SizedBox(height: 8),

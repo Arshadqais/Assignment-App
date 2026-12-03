@@ -84,6 +84,7 @@ class SubmissionReport extends StatelessWidget {
             ),
           const SizedBox(height: 12),
           title('Plagiarism review'),
+          PeerComparisonList(submissionId: submission['id'] as String),
           Text(
             peer == null
                 ? 'No submissions from other students on this assessment.'

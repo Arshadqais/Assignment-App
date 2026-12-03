@@ -60,7 +60,7 @@ Marks colors follow the final percentage. Scores of 90% and above use dark green
 
 Deadlines are selected and displayed in the browser’s local time zone and stored in UTC. The server closes submissions when the assessment deadline passes. Older assignments with no deadline stay open.
 
-The code editor suggests language-specific completions as you type. In Python, type `p` for `print()` or `f` for `for`, then select the suggestion. For a common typo such as `prnit()`, place the caret after `prnit` and select **Auto-correct: print()** to fix it. Auto-correct covers supported keywords and functions when there is a single matching correction. Students can use **Paste code** in the code editor. Supported browser paste events in written, quiz, and code answer editors add to the activity count. The submission records a paste excerpt when it can locate the sample uniquely in the final answer. Paste events do not deduct marks.
+The code editor suggests language-specific completions as you type. In Python, type `p` for `print()` or `f` for `for`, then click a suggestion or press Tab to accept the first one. A close typo such as `pritn` offers **Auto-correct: print()** when it has a single matching correction. Corrections apply when you accept them. Students can use **Paste code** in the code editor. Supported browser paste events in written, quiz, and code answer editors add to the activity count. The submission records a paste excerpt when it can locate the sample uniquely in the final answer. Paste events do not deduct marks.
 
 ## Review and reports
 
@@ -68,7 +68,7 @@ The teacher review queue highlights submissions with recorded pastes in red. Ope
 
 Open **Marks** from the student drawer to see the final score, the grade before deductions, coverage of terms in the teacher's solution, and grading feedback for each submission. Click **Feedback** beside the score for points earned per criterion, deductions, and the submitted answer with numbered lines. Red marks errors with a known line, purple marks peer overlap, and amber marks recorded pastes. The feedback also lists missing evidence and matching excerpts. Peer similarity compares submissions for the same assessment and flags overlap for review. It does not deduct points. Peer names are visible only to the teacher.
 
-The Flutter frontend has 15 Dart files under `lib/`. `lib/main.dart` starts the app, and `lib/src/` contains the screens, reports, theme, and API code.
+The Flutter frontend has 20 Dart files under `lib/`. `lib/main.dart` starts the app, and `lib/src/` contains the screens, reports, theme, and API code.
 
 ## Tab-switch deductions
 
@@ -82,7 +82,7 @@ While an assignment is open, the browser counts each time its page becomes hidde
 4. Open an assignment. For written work, type an answer or upload a PNG or JPEG and correct the transcription. For coding work, enter the source, check it, and run it. Add a reflection and submit.
 5. Sign back in as the teacher. In **Submission reports**, inspect the answer, automatic grade, errors, missing evidence, activity, and closest peer match.
 6. Sign in as the student and open **My feedback** for the selected class to check your submission status, receipt, and released marks.
-7. Submit similar answers from two accounts for the same assessment. The teacher’s **Plagiarism review** shows the highest similarity, closest peer and matching excerpts with line numbers.
+7. Submit similar answers from multiple accounts for the same assessment. In the teacher’s **Submission reports**, select a submission and open **Compare submissions** in **Plagiarism review**. The list includes all other students’ submissions for that assignment, sorted by highest overlap. Choose **Compare** to view the two answers question by question. Teal marks the selected pair’s overlap, red marks known error lines, and amber marks recorded pastes.
 
 ## Automatic grading
 

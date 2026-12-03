@@ -314,6 +314,29 @@ def peer_overlap(submission, submissions, *, coding=False, question_index=None):
     }
 
 
+def comparison_questions(submission, peer, *, coding, include_answers=False):
+    left_parts = submission.get("questions") or [submission]
+    right_parts = peer.get("questions") or [peer]
+    left_grades = submission["draft"].get("questions") or [submission["draft"]]
+    right_grades = peer["draft"].get("questions") or [peer["draft"]]
+    results = []
+    for index, (left, right, left_grade, right_grade) in enumerate(
+            zip(left_parts, right_parts, left_grades, right_grades, strict=True), 1):
+        match = similarity(left["answer"], right["answer"], coding=coding)
+        row = {"question": index, "percent": match["percent"]}
+        if include_answers:
+            for side, part, grade in (("left", left, left_grade), ("right", right, right_grade)):
+                row[side] = {
+                    "answer": part["answer"],
+                    "findings": grade.get("findings", []),
+                    "syntax": grade.get("syntax"),
+                    "paste_locations": part.get("paste_locations", []),
+                    "matches": shared_excerpt_locations(part["answer"], match["phrases"], coding),
+                }
+        results.append(row)
+    return results
+
+
 def paste_locations(answer, samples, count):
     if (not isinstance(samples, list) or len(samples) > min(count, 20)
             or any(not isinstance(sample, str) or len(sample) > 240 for sample in samples)):
@@ -638,6 +661,9 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith("/api/mark-details/"):
             self.mark_details(store, user, self.path.removeprefix("/api/mark-details/"))
             return
+        if self.path.startswith("/api/peer-comparisons/"):
+            self.peer_comparisons(store, user, self.path.removeprefix("/api/peer-comparisons/"))
+            return
         if self.path != "/api/workspace":
             self.reply({"error": "Unknown API route."}, 404)
             return
@@ -666,6 +692,48 @@ class Handler(SimpleHTTPRequestHandler):
         if student_count is not None:
             result["student_count"] = student_count
         self.reply(result)
+
+    def peer_comparisons(self, store, user, path):
+        if user["role"] != "teacher":
+            self.reply({"error": "Teacher access required."}, 403)
+            return
+        receipt, _, peer_id = path.partition("/")
+        class_ids = {room["id"] for room in available_classes(store, user)}
+        submission = next((row for row in store["submissions"] if row["id"] == receipt), None)
+        assignment = next((row for row in store["assignments"]
+                           if submission and row["id"] == submission["assignment"]
+                           and row.get("class_id") in class_ids), None)
+        if assignment is None:
+            self.reply({"error": "Submission could not be found."}, 404)
+            return
+        peers = [
+            row for row in store["submissions"]
+            if row["assignment"] == assignment["id"]
+            and row.get("student_id", row["student"].casefold())
+            != submission.get("student_id", submission["student"].casefold())
+        ]
+        coding = assignment["kind"] in RUNNERS
+        if peer_id:
+            peer = next((row for row in peers if row["id"] == peer_id), None)
+            if peer is None:
+                self.reply({"error": "Peer submission could not be found."}, 404)
+                return
+            self.reply({
+                "title": assignment["title"], "kind": assignment["kind"],
+                "student": submission["student"], "peer": peer["student"],
+                "questions": comparison_questions(submission, peer, coding=coding, include_answers=True),
+            })
+            return
+
+        results = []
+        for peer in peers:
+            questions = comparison_questions(submission, peer, coding=coding)
+            results.append({
+                "id": peer["id"], "student": peer["student"], "time": peer["time"],
+                "percent": max(row["percent"] for row in questions),
+            })
+        results.sort(key=lambda row: (-row["percent"], row["student"].casefold(), row["id"]))
+        self.reply({"peers": results})
 
     def mark_details(self, store, user, receipt):
         classroom_ids = {room["id"] for room in available_classes(store, user)}

@@ -514,13 +514,22 @@ class _StudioState extends State<Studio> {
                                       'Student submissions will appear here.',
                                     ),
                                   ),
-                                for (final row in submissions.reversed)
-                                  SubmissionReviewTile(
-                                    submission: row,
-                                    onTap: () => setState(
-                                      () => selected = row['id'] as String,
-                                    ),
-                                  ),
+                                for (final assignment in assignments.reversed)
+                                  if (submissions.any(
+                                    (row) =>
+                                        row['assignment'] == assignment['id'],
+                                  )) ...[
+                                    title(assignment['title'] as String),
+                                    for (final row in submissions.reversed)
+                                      if (row['assignment'] == assignment['id'])
+                                        SubmissionReviewTile(
+                                          submission: row,
+                                          onTap: () => setState(
+                                            () =>
+                                                selected = row['id'] as String,
+                                          ),
+                                        ),
+                                  ],
                               ],
                             if (classroom != null && !teacher && tab == 1)
                               FeedbackView(
