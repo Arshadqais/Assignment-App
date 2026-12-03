@@ -18,6 +18,26 @@ class CriterionFields {
   }
 }
 
+class QuestionFields {
+  final prompt = TextEditingController();
+  final reference = TextEditingController();
+  final criteria = [CriterionFields()];
+
+  Json get value => {
+    'prompt': prompt.text,
+    'reference': reference.text,
+    'rubric': criteria.map((row) => row.value).toList(),
+  };
+
+  void dispose() {
+    prompt.dispose();
+    reference.dispose();
+    for (final row in criteria) {
+      row.dispose();
+    }
+  }
+}
+
 class PublishForm extends StatefulWidget {
   const PublishForm({
     super.key,
@@ -33,9 +53,7 @@ class PublishForm extends StatefulWidget {
 class _PublishFormState extends State<PublishForm>
     with RequestState<PublishForm> {
   final name = TextEditingController();
-  final prompt = TextEditingController();
-  final reference = TextEditingController();
-  final criteria = [CriterionFields()];
+  final questions = [QuestionFields()];
   String kind = 'Written';
   DateTime? deadline;
 
@@ -62,11 +80,9 @@ class _PublishFormState extends State<PublishForm>
 
   @override
   void dispose() {
-    for (final input in [name, prompt, reference]) {
-      input.dispose();
-    }
-    for (final row in criteria) {
-      row.dispose();
+    name.dispose();
+    for (final question in questions) {
+      question.dispose();
     }
     super.dispose();
   }
@@ -110,29 +126,67 @@ class _PublishFormState extends State<PublishForm>
           ),
         ),
         const SizedBox(height: 12),
-        field(
-          kind == 'Quiz' ? 'Quiz questions' : 'Question or instructions',
-          prompt,
-          lines: 3,
-        ),
-        field('Teacher reference solution', reference, lines: 4),
-        title('CLO rubric'),
-        for (final row in criteria) ...[
-          field('CLO and assessment criterion', row.clo),
-          field('Maximum points', row.points, number: true),
-          field('Expected evidence phrases, separated by commas', row.evidence),
-        ],
+        for (final (index, question)
+            in (codeLanguages.contains(kind) ? questions : questions.take(1))
+                .indexed)
+          Column(
+            key: ObjectKey(question),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (codeLanguages.contains(kind)) ...[
+                title('Question ${index + 1}'),
+                if (index > 0)
+                  TextButton(
+                    onPressed: pending
+                        ? null
+                        : () {
+                            setState(() => questions.remove(question));
+                            WidgetsBinding.instance.addPostFrameCallback(
+                              (_) => question.dispose(),
+                            );
+                          },
+                    child: Text('Remove question ${index + 1}'),
+                  ),
+              ],
+              field(
+                kind == 'Quiz' ? 'Quiz questions' : 'Question or instructions',
+                question.prompt,
+                lines: 3,
+              ),
+              field('Teacher reference solution', question.reference, lines: 4),
+              title('CLO rubric'),
+              for (final row in question.criteria) ...[
+                field('CLO and assessment criterion', row.clo),
+                field('Maximum points', row.points, number: true),
+                field(
+                  'Expected evidence phrases, separated by commas',
+                  row.evidence,
+                ),
+              ],
+              OutlinedButton.icon(
+                onPressed: pending || question.criteria.length >= 12
+                    ? null
+                    : () => setState(
+                        () => question.criteria.add(CriterionFields()),
+                      ),
+                icon: const Icon(Icons.add),
+                label: const Text('Add criterion'),
+              ),
+            ],
+          ),
+        const SizedBox(height: 12),
         status(),
         Wrap(
           spacing: 10,
           children: [
-            OutlinedButton.icon(
-              onPressed: pending || criteria.length >= 12
-                  ? null
-                  : () => setState(() => criteria.add(CriterionFields())),
-              icon: const Icon(Icons.add),
-              label: const Text('Add criterion'),
-            ),
+            if (codeLanguages.contains(kind))
+              OutlinedButton.icon(
+                onPressed: pending || questions.length >= 6
+                    ? null
+                    : () => setState(() => questions.add(QuestionFields())),
+                icon: const Icon(Icons.add),
+                label: const Text('Add question'),
+              ),
             FilledButton(
               onPressed: pending
                   ? null
@@ -143,11 +197,15 @@ class _PublishFormState extends State<PublishForm>
                       await api('publish', {
                         'class_id': widget.classroom,
                         'title': name.text,
-                        'prompt': prompt.text,
-                        'reference': reference.text,
+                        if (codeLanguages.contains(kind) &&
+                            questions.length > 1)
+                          'questions': questions
+                              .map((question) => question.value)
+                              .toList()
+                        else
+                          ...questions.first.value,
                         'kind': kind,
                         'deadline': due.toUtc().toIso8601String(),
-                        'rubric': criteria.map((r) => r.value).toList(),
                       });
                       if (mounted) await widget.onSaved();
                     }),

@@ -50,6 +50,12 @@ docker pull dart:stable
 
 Use standalone programs with standard libraries. Java submissions use `Main.java` and a `Main` class. C# supports a single `Program.cs` on .NET 8. Programs run without network access or interactive input. Python syntax checking also works without Docker.
 
+## Coding assignments with multiple questions
+
+Choose a programming language in **New assignment or quiz**, then use **Add question** to create up to six questions in the same language. Give each question its own instructions, reference solution and CLO rubric. Students can switch between questions without losing their code or latest run output. **Check code** and **Run** apply to the selected question. **Submit and grade** sends all answers together. The grader evaluates each question against its own reference and rubric, then totals the points and applies the assignment's tab-switch deduction. Use **Feedback** in the Marks drawer to inspect the results for each question.
+
+Marks colors follow the final percentage. Scores of 90% and above use dark green, 80–89% lighter green, 70–79% gold, 60–69% amber, 50–59% orange, and below 50% red.
+
 ## Deadlines and paste activity
 
 Deadlines are selected and displayed in the browser’s local time zone and stored in UTC. The server closes submissions when the assessment deadline passes. Older assignments with no deadline stay open.

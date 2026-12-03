@@ -217,14 +217,46 @@ def auto_grade(assignment, submission):
     return grade
 
 
+def grade_questions(assignment, parts):
+    results = []
+    covered_points = 0
+    for question, part in zip(assignment["questions"], parts, strict=True):
+        target = question | {"kind": assignment["kind"]}
+        grade = auto_grade(target, part)
+        coverage = reference_coverage(target, part["answer"])
+        covered_points += coverage * sum(row["points"] for row in question["rubric"])
+        results.append(grade | {"reference_coverage_percent": round(100 * coverage, 1)})
+
+    sources = {grade["source"] for grade in results}
+    findings = [
+        finding | {"location": f'Question {index} · {finding["location"]}'}
+        for index, grade in enumerate(results, 1) for finding in grade["findings"]
+    ]
+    return {
+        "scores": [score for grade in results for score in grade["scores"]],
+        "reference_coverage_percent": round(
+            100 * covered_points / sum(row["points"] for row in assignment["rubric"]), 1
+        ),
+        "feedback": "\n\n".join(f'Question {index} · {grade["feedback"]}'
+                                 for index, grade in enumerate(results, 1)),
+        "findings": findings,
+        "syntax": None,
+        "source": results[0]["source"] if len(sources) == 1 else "Mixed AI and fallback grading",
+        "questions": results,
+    }
+
+
 def release_grade(grade, assignment, tab_switches, answer):
     base = sum(grade["scores"])
     maximum = sum(row["points"] for row in assignment["rubric"])
     deduction = min(base, tab_switches)
+    coverage = grade.get("reference_coverage_percent")
+    if coverage is None:
+        coverage = round(100 * reference_coverage(assignment, answer), 1)
     return {
         "scores": grade["scores"],
         "match_percent": round(100 * base / maximum, 1),
-        "reference_coverage_percent": round(100 * reference_coverage(assignment, answer), 1),
+        "reference_coverage_percent": coverage,
         "tab_switches": tab_switches,
         "deduction": deduction,
         "final_score": base - deduction,
@@ -252,11 +284,23 @@ def shared_excerpt_locations(answer, phrases, coding):
     return locations
 
 
-def peer_overlap(submission, submissions, *, coding=False):
+def peer_overlap(submission, submissions, *, coding=False, question_index=None):
+    parts = submission.get("questions")
+    if parts and question_index is None:
+        matches = [
+            match | {"question": index + 1}
+            for index in range(len(parts))
+            if (match := peer_overlap(submission, submissions, coding=coding, question_index=index))
+        ]
+        return max(matches, key=lambda match: match["percent"], default=None)
+
+    answer = submission["answer"] if question_index is None else parts[question_index]["answer"]
     comparisons = [
-        (similarity(submission["answer"], peer["answer"], coding=coding), peer["student"])
+        (similarity(answer, peer["answer"] if question_index is None
+                    else peer["questions"][question_index]["answer"], coding=coding), peer["student"])
         for peer in submissions
         if peer["assignment"] == submission["assignment"]
+        and (question_index is None or len(peer.get("questions", [])) > question_index)
         and peer.get("student_id", peer["student"].casefold())
         != submission.get("student_id", submission["student"].casefold())
     ]
@@ -266,7 +310,7 @@ def peer_overlap(submission, submissions, *, coding=False):
     return match | {
         "compared": len(comparisons),
         "student": student if match["percent"] else None,
-        "locations": shared_excerpt_locations(submission["answer"], match["phrases"], coding),
+        "locations": shared_excerpt_locations(answer, match["phrases"], coding),
     }
 
 
@@ -458,9 +502,45 @@ def save_store(store):
     temporary.replace(DATA)
 
 
+def assessment_question(data):
+    rubric = data.get("rubric")
+    if not isinstance(rubric, list) or not 1 <= len(rubric) <= 12:
+        raise ValueError("Enter between 1 and 12 CLO criteria.")
+    for row in rubric:
+        if not isinstance(row, dict) or type(row.get("points")) is not int or not 1 <= row["points"] <= 100:
+            raise ValueError("Each CLO needs between 1 and 100 points.")
+        required(row, "clo", 120)
+        evidence = required(row, "evidence", 500)
+        if not words(evidence):
+            raise ValueError("Enter at least one evidence phrase per CLO.")
+    return {"prompt": required(data, "prompt"), "reference": required(data, "reference"),
+            "rubric": rubric}
+
+
+def assessment_questions(data, kind):
+    questions = data.get("questions")
+    if questions is None:
+        return assessment_question(data)
+    if kind not in RUNNERS or not isinstance(questions, list) or not 2 <= len(questions) <= 6:
+        raise ValueError("Choose between 2 and 6 questions for a multi-question coding assignment.")
+    if any(not isinstance(question, dict) for question in questions):
+        raise ValueError("Enter a prompt, reference and rubric for each question.")
+    questions = [assessment_question(question) for question in questions]
+    return {
+        "questions": questions,
+        "prompt": "\n\n".join(f'Question {index}\n{q["prompt"]}' for index, q in enumerate(questions, 1)),
+        "reference": "\n\n".join(f'Question {index}\n{q["reference"]}' for index, q in enumerate(questions, 1)),
+        "rubric": [
+            row | {"clo": f'Q{index} · {row["clo"]}'}
+            for index, q in enumerate(questions, 1) for row in q["rubric"]
+        ],
+    }
+
+
 def student_assignment(assignment):
     return {key: assignment[key] for key in ("id", "title", "kind", "prompt", "rubric", "class_id")} | {
         "rubric": [{key: row[key] for key in ("clo", "points")} for row in assignment["rubric"]],
+        "questions": [{"prompt": question["prompt"]} for question in assignment.get("questions", [])],
         "deadline": assignment.get("deadline"),
         "published_at": assignment.get("published_at"),
     }
@@ -598,18 +678,37 @@ class Handler(SimpleHTTPRequestHandler):
                 or (not teacher and submission.get("student_id") != user["id"])):
             self.reply({"error": "Marks details could not be found."}, 404)
             return
-        peer = peer_overlap(submission, store["submissions"], coding=assignment["kind"] in RUNNERS)
-        if peer and not teacher:
-            peer.pop("student", None)
-            peer.pop("phrases", None)
+        def visible_overlap(index=None):
+            peer = peer_overlap(submission, store["submissions"],
+                                coding=assignment["kind"] in RUNNERS, question_index=index)
+            if peer and not teacher:
+                peer.pop("student", None)
+                peer.pop("phrases", None)
+            return peer
+
         grade = submission["draft"]
+        if submission.get("questions"):
+            self.reply({
+                "paste_count": submission.get("paste_count", 0),
+                "questions": [
+                    part | {
+                        "kind": assignment["kind"],
+                        "reference_coverage_percent": result["reference_coverage_percent"],
+                        "findings": result["findings"],
+                        "syntax": result["syntax"],
+                        "similarity": visible_overlap(index),
+                    }
+                    for index, (part, result) in enumerate(zip(submission["questions"], grade["questions"], strict=True))
+                ],
+            })
+            return
         self.reply({
             "answer": submission["answer"],
             "kind": assignment["kind"],
             "reference_coverage_percent": round(100 * reference_coverage(assignment, submission["answer"]), 1),
             "findings": grade.get("findings", []),
             "syntax": grade.get("syntax"),
-            "similarity": peer,
+            "similarity": visible_overlap(),
             "paste_count": submission.get("paste_count", 0),
             "paste_locations": submission.get("paste_locations", []),
         })
@@ -710,23 +809,12 @@ class Handler(SimpleHTTPRequestHandler):
                 kind = data.get("kind")
                 if kind not in ("Written", "Quiz", *RUNNERS):
                     raise ValueError("Choose an assignment type.")
-                rubric = data.get("rubric")
-                if not isinstance(rubric, list) or not 1 <= len(rubric) <= 12:
-                    raise ValueError("Enter between 1 and 12 CLO criteria.")
-                for row in rubric:
-                    if not isinstance(row, dict) or type(row.get("points")) is not int or not 1 <= row["points"] <= 100:
-                        raise ValueError("Each CLO needs between 1 and 100 points.")
-                    required(row, "clo", 120)
-                    evidence = required(row, "evidence", 500)
-                    if not words(evidence):
-                        raise ValueError("Enter at least one evidence phrase per CLO.")
+                fields = assessment_questions(data, kind)
                 store["assignments"].append({
-                    "id": uuid4().hex, "kind": kind, "rubric": rubric, "class_id": class_id,
+                    "id": uuid4().hex, "kind": kind, "class_id": class_id, **fields,
                     "title": required(data, "title", 120),
                     "deadline": assessment_deadline(data),
                     "published_at": datetime.now(timezone.utc).isoformat(),
-                    "prompt": required(data, "prompt"),
-                    "reference": required(data, "reference"),
                 })
             else:
                 raise ValueError("Unknown API route.")
@@ -754,8 +842,28 @@ class Handler(SimpleHTTPRequestHandler):
         paste_count = data.get("paste_count", 0)
         if type(paste_count) is not int or not 0 <= paste_count <= 2**31 - 1:
             raise ValueError("Invalid answer paste count.")
-        answer = required(data, "answer", preserve=True)
-        locations = paste_locations(answer, data.get("paste_samples", []), paste_count)
+        questions = assignment.get("questions")
+        parts = []
+        if questions:
+            responses = data.get("answers")
+            if (not isinstance(responses, list) or len(responses) != len(questions)
+                    or any(not isinstance(part, dict) for part in responses)):
+                raise ValueError("Submit an answer for every question.")
+            total_samples = 0
+            for response in responses:
+                source = required(response, "answer", preserve=True)
+                samples = response.get("paste_samples", [])
+                locations = paste_locations(source, samples, paste_count)
+                total_samples += len(samples)
+                parts.append({"answer": source, "paste_locations": locations})
+            if total_samples > min(paste_count, 20):
+                raise ValueError("Invalid paste samples.")
+            answer = "\n\n".join(f'Question {index}\n{part["answer"]}'
+                                 for index, part in enumerate(parts, 1))
+            locations = []
+        else:
+            answer = required(data, "answer", preserve=True)
+            locations = paste_locations(answer, data.get("paste_samples", []), paste_count)
         submission = {
             "id": uuid4().hex, "assignment": assignment["id"], "title": assignment["title"],
             "student": user["name"], "student_id": user["id"], "answer": answer,
@@ -763,7 +871,11 @@ class Handler(SimpleHTTPRequestHandler):
             "tab_switches": tab_switches, "paste_count": paste_count, "paste_locations": locations,
             "time": submitted_at.isoformat(), "released": None, "elapsed_seconds": elapsed,
         }
-        grade = auto_grade(assignment, submission)
+        if parts:
+            submission["questions"] = parts
+            grade = grade_questions(assignment, parts)
+        else:
+            grade = auto_grade(assignment, submission)
         submission["draft"] = grade
         submission["released"] = release_grade(grade, assignment, tab_switches, answer)
         with LOCK:

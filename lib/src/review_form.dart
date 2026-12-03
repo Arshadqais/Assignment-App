@@ -89,6 +89,8 @@ class SubmissionReport extends StatelessWidget {
                 ? 'No submissions from other students on this assessment.'
                 : '${peer['percent']}% highest similarity · ${peer['compared']} peer submissions checked',
           ),
+          if (peer?['question'] case final int question)
+            Text('Highest overlap · Question $question'),
           if (peer?['student'] != null)
             Text('Closest match: ${peer!['student']}'),
           if (peer != null)

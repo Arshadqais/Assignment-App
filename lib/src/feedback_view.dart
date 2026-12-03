@@ -145,9 +145,11 @@ class _FeedbackViewState extends State<FeedbackView> {
                     title('Marks by CLO'),
                     Text(
                       'Final: $finalScore / $maximum',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.w800,
-                        color: accent,
+                        color: marksColor(
+                          maximum == 0 ? 0 : finalScore / maximum,
+                        ),
                       ),
                     ),
                   ],
