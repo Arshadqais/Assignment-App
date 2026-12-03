@@ -45,6 +45,30 @@ class CodeSuggestions extends StatelessWidget {
     'C++': ['std::cout', ..._loops, 'int', 'auto', 'std::vector'],
   };
 
+  static bool _isTypo(String typed, String keyword) {
+    if (typed.length < 3 || keyword.length < 4 || typed == keyword) {
+      return false;
+    }
+    if ((typed.length - keyword.length).abs() > 1) return false;
+
+    final shorter = typed.length <= keyword.length ? typed : keyword;
+    final longer = typed.length <= keyword.length ? keyword : typed;
+    var index = 0;
+    while (index < shorter.length && shorter[index] == longer[index]) {
+      index++;
+    }
+    if (shorter.length < longer.length) {
+      return shorter.substring(index) == longer.substring(index + 1);
+    }
+    if (shorter.substring(index + 1) == longer.substring(index + 1)) {
+      return true;
+    }
+    return index + 1 < shorter.length &&
+        shorter[index] == longer[index + 1] &&
+        shorter[index + 1] == longer[index] &&
+        shorter.substring(index + 2) == longer.substring(index + 2);
+  }
+
   @override
   Widget build(
     BuildContext context,
@@ -61,11 +85,24 @@ class CodeSuggestions extends StatelessWidget {
       final match = _prefix.firstMatch(value.text.substring(0, caret));
       if (match == null) return const SizedBox.shrink();
       final prefix = match[0]!.toLowerCase();
-      final suggestions = (_words[language] ?? const <String>[]).where(
+      final words = _words[language] ?? const <String>[];
+      final suggestions = words.where(
         (word) =>
             word.toLowerCase().startsWith(prefix) &&
             word.toLowerCase() != prefix,
-      );
+      ).toList();
+      final suffix = _suffix.firstMatch(value.text.substring(caret))!.end;
+      final end = caret + suffix;
+      final correction = <String>[];
+      if (suffix == 0 && suggestions.isEmpty && !words.contains(prefix)) {
+        correction.addAll(words.where((word) {
+          final keyword = word.toLowerCase().split('(').first;
+          return _prefix.stringMatch(keyword) == keyword &&
+              _isTypo(prefix, keyword);
+        }));
+      }
+      final autoCorrect = correction.length == 1;
+      if (autoCorrect) suggestions.add(correction.single);
       if (suggestions.isEmpty) return const SizedBox.shrink();
 
       return Padding(
@@ -77,14 +114,10 @@ class CodeSuggestions extends StatelessWidget {
             for (final word in suggestions)
               ActionChip(
                 label: Text(
-                  word,
+                  autoCorrect ? 'Auto-correct: $word' : word,
                   style: const TextStyle(fontFamily: 'monospace'),
                 ),
                 onPressed: () {
-                  final suffix = _suffix
-                      .firstMatch(value.text.substring(caret))!
-                      .end;
-                  final end = caret + suffix;
                   final existingCall =
                       word.endsWith('()') && value.text.startsWith('(', end);
                   final insertion = existingCall

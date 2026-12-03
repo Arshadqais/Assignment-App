@@ -60,7 +60,7 @@ Marks colors follow the final percentage. Scores of 90% and above use dark green
 
 Deadlines are selected and displayed in the browser’s local time zone and stored in UTC. The server closes submissions when the assessment deadline passes. Older assignments with no deadline stay open.
 
-The code editor suggests language-specific completions as you type. In Python, type `p` for `print()` or `f` for `for`, then select the suggestion. Students can use **Paste code** in the code editor. Supported browser paste events in written, quiz, and code answer editors add to the activity count. The submission records a paste excerpt when it can locate the sample uniquely in the final answer. Paste events do not deduct marks.
+The code editor suggests language-specific completions as you type. In Python, type `p` for `print()` or `f` for `for`, then select the suggestion. For a common typo such as `prnit()`, place the caret after `prnit` and select **Auto-correct: print()** to fix it. Auto-correct covers supported keywords and functions when there is a single matching correction. Students can use **Paste code** in the code editor. Supported browser paste events in written, quiz, and code answer editors add to the activity count. The submission records a paste excerpt when it can locate the sample uniquely in the final answer. Paste events do not deduct marks.
 
 ## Review and reports
 
