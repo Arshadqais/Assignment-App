@@ -1,5 +1,6 @@
 part of '../main.dart';
 
+/// Collects details for creating, editing, or joining a class.
 class ClassDialog extends StatefulWidget {
   const ClassDialog({
     super.key,
@@ -15,6 +16,7 @@ class ClassDialog extends StatefulWidget {
   State<ClassDialog> createState() => _ClassDialogState();
 }
 
+/// Chooses the fields and API request for the requested class action.
 class _ClassDialogState extends State<ClassDialog>
     with RequestState<ClassDialog> {
   late final input = TextEditingController(

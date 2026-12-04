@@ -2,9 +2,18 @@
 
 Assignment Studio is a Flutter web prototype for supervised, course-learning-outcome (CLO) assessment. Teachers publish questions, reference solutions and marking criteria. Students write answers, transcribe an image, or run Python, C++, Java, C#, or Dart. The app automatically grades submissions against the teacher reference and rubric. Teachers view read-only reports with grading findings, activity and peer similarity.
 
-## Run from a VS Code terminal
+## Run locally
 
-Install Flutter 3.38.9 (Dart 3.10), Python 3.10+, and Tesseract with English language data. Code execution and compiled-language checks also require Docker. Open this folder in VS Code and run the following commands in its terminal.
+Install Flutter 3.38.9 (Dart 3.10) and Python 3.10+. Install Tesseract with English language data if you want image transcription. Install Docker if you want to run submitted code or check compiled languages.
+
+Clone the repository and open a terminal in the checkout.
+
+```sh
+git clone https://github.com/Arshadqais/Assignment-App.git
+cd Assignment-App
+```
+
+Build the web app and start the server.
 
 ```sh
 flutter pub get --enforce-lockfile
@@ -13,7 +22,7 @@ flutter build web --no-web-resources-cdn
 python3 server.py
 ```
 
-Open `http://127.0.0.1:8080`. On Windows, use `py -3 server.py` if `python3` is unavailable. Rebuild Flutter after UI changes and refresh the browser. On Linux, you can also build with Docker.
+Open `http://127.0.0.1:8080` in your browser. On Windows, use `py -3 server.py` if `python3` is unavailable. Rebuild Flutter after UI changes and refresh the browser. Use `python3 server.py --port 3000` to run on port 3000 if 8080 is in use. On Linux, you can also build with Docker.
 
 ```sh
 docker run --rm -v "$PWD:/app" -w /app instrumentisto/flutter:3.38.9 \
@@ -68,7 +77,7 @@ The teacher review queue highlights submissions with recorded pastes in red. Ope
 
 Open **Marks** from the student drawer to see the final score, the grade before deductions, coverage of terms in the teacher's solution, and grading feedback for each submission. Click **Feedback** beside the score for points earned per criterion, deductions, and the submitted answer with numbered lines. Red marks errors with a known line, purple marks peer overlap, and amber marks recorded pastes. The feedback also lists missing evidence and matching excerpts. Peer similarity compares submissions for the same assessment and flags overlap for review. It does not deduct points. Peer names are visible only to the teacher.
 
-The Flutter frontend has 20 Dart files under `lib/`. `lib/main.dart` starts the app, and `lib/src/` contains the screens, reports, theme, and API code.
+The Flutter frontend has 25 Dart files under `lib/`. `lib/main.dart` starts the app and declares the Dart parts in `lib/src/`. Widget documentation describes what each component renders or manages. Student grade summaries and details live in `marks_card.dart` and `marks_details.dart`. The annotated answer and grading findings are composed by `answer_feedback.dart` and `findings_section.dart`.
 
 ## Tab-switch deductions
 

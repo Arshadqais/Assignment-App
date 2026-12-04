@@ -1,5 +1,6 @@
 part of '../main.dart';
 
+/// Lets students answer an assessment and optionally transcribe or check their work.
 class SubmissionForm extends StatefulWidget {
   const SubmissionForm({
     super.key,
@@ -28,6 +29,7 @@ class QuestionDraft {
   }
 }
 
+/// Keeps per-question drafts, records activity, and sends the completed submission.
 class _SubmissionFormState extends State<SubmissionForm>
     with RequestState<SubmissionForm> {
   late final List<Json> questions;

@@ -2,6 +2,7 @@ part of '../main.dart';
 
 const _compareColor = Color(0xff006863);
 
+/// Lists other submissions ranked by overlap with the selected submission.
 class PeerComparisonList extends StatefulWidget {
   const PeerComparisonList({super.key, required this.submissionId});
 
@@ -11,6 +12,7 @@ class PeerComparisonList extends StatefulWidget {
   State<PeerComparisonList> createState() => _PeerComparisonListState();
 }
 
+/// Retains the peer-list request and displays its results or errors.
 class _PeerComparisonListState extends State<PeerComparisonList> {
   String get route => 'peer-comparisons/${widget.submissionId}';
   late Future<Json> peers = api(route);
@@ -60,6 +62,7 @@ class _PeerComparisonListState extends State<PeerComparisonList> {
   );
 }
 
+/// Shows question-level overlap and the two answers for a selected pair.
 class PeerComparisonDialog extends StatelessWidget {
   const PeerComparisonDialog({super.key, required this.comparison});
 
@@ -141,6 +144,7 @@ class PeerComparisonDialog extends StatelessWidget {
   );
 }
 
+/// Labels and renders one answer in the comparison dialog.
 class _ComparisonSide extends StatelessWidget {
   const _ComparisonSide({
     required this.name,

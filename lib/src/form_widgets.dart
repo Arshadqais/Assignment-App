@@ -1,5 +1,6 @@
 part of '../main.dart';
 
+/// Applies consistent spacing and decoration around a child widget.
 class Panel extends StatelessWidget {
   const Panel({super.key, required this.child, this.flagged = false});
   final Widget child;
@@ -18,6 +19,7 @@ class Panel extends StatelessWidget {
   );
 }
 
+/// Builds a styled text input with optional sizing and password masking.
 Widget field(
   String label,
   TextEditingController controller, {
@@ -40,6 +42,7 @@ Widget field(
   ),
 );
 
+/// Builds a section title with consistent spacing.
 Widget title(String text) => Padding(
   padding: const EdgeInsets.only(bottom: 12),
   child: Text(
@@ -67,6 +70,7 @@ mixin RequestState<T extends StatefulWidget> on State<T> {
     }
   }
 
+  /// Shows the progress or error for the current request.
   Widget status() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [

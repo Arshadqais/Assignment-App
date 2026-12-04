@@ -7,6 +7,7 @@ String classDeadlineLabel(BuildContext context, String? value) {
       : MaterialLocalizations.of(context).formatFullDate(deadline);
 }
 
+/// Lists available classes and provides the actions for the active portal.
 class ClassDashboard extends StatelessWidget {
   const ClassDashboard({
     super.key,
@@ -124,6 +125,7 @@ class ClassDashboard extends StatelessWidget {
     );
   }
 
+  /// Builds a dashboard card for one class count.
   Widget metric(IconData icon, String label, int value) => Panel(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,

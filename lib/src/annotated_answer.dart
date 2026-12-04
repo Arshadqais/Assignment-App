@@ -12,6 +12,7 @@ enum AnswerAnnotation {
   final Color foreground;
   final Color background;
 
+  /// Builds a legend badge for one answer annotation.
   Widget badge() => Container(
     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
     decoration: BoxDecoration(
@@ -23,6 +24,7 @@ enum AnswerAnnotation {
   );
 }
 
+/// Numbers the answer lines and highlights diagnostics, matches, and paste locations.
 class AnnotatedAnswer extends StatelessWidget {
   const AnnotatedAnswer({
     super.key,

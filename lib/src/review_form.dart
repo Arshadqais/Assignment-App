@@ -1,5 +1,6 @@
 part of '../main.dart';
 
+/// Summarizes a submission and opens its report when selected.
 class SubmissionReviewTile extends StatelessWidget {
   const SubmissionReviewTile({
     super.key,
@@ -32,6 +33,7 @@ class SubmissionReviewTile extends StatelessWidget {
   }
 }
 
+/// Shows the teacher a submitted answer, its grading results, and peer comparisons.
 class SubmissionReport extends StatelessWidget {
   const SubmissionReport({
     super.key,

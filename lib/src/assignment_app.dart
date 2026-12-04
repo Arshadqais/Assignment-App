@@ -1,5 +1,6 @@
 part of '../main.dart';
 
+/// Configures the Material theme and opens the assessment studio.
 class AssignmentApp extends StatelessWidget {
   const AssignmentApp({super.key});
 

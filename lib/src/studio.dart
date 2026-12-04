@@ -1,5 +1,6 @@
 part of '../main.dart';
 
+/// Loads the session and switches between landing, teacher, and student views.
 class Studio extends StatefulWidget {
   const Studio({super.key});
 
@@ -7,6 +8,7 @@ class Studio extends StatefulWidget {
   State<Studio> createState() => _StudioState();
 }
 
+/// Tracks the signed-in user, active class, and selected assessment or report.
 class _StudioState extends State<Studio> {
   Json? user;
   Json? data;
@@ -141,6 +143,7 @@ class _StudioState extends State<Studio> {
     }
   }
 
+  /// Builds a card that opens the selected teacher or student portal.
   Widget portalTile(String role, IconData icon, String description) => Card(
     color: role == 'student' ? const Color(0xffe5f1ff) : Colors.white,
     elevation: 0,

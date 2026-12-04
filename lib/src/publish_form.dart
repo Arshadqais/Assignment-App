@@ -38,6 +38,7 @@ class QuestionFields {
   }
 }
 
+/// Lets teachers write assessment questions, reference answers, and rubric criteria.
 class PublishForm extends StatefulWidget {
   const PublishForm({
     super.key,
@@ -50,6 +51,7 @@ class PublishForm extends StatefulWidget {
   State<PublishForm> createState() => _PublishFormState();
 }
 
+/// Manages question and rubric fields and submits the assessment to the server.
 class _PublishFormState extends State<PublishForm>
     with RequestState<PublishForm> {
   final name = TextEditingController();

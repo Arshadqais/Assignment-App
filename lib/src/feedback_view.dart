@@ -1,5 +1,6 @@
 part of '../main.dart';
 
+/// Lets students filter submissions and read their released feedback.
 class FeedbackView extends StatefulWidget {
   const FeedbackView({
     super.key,
@@ -16,6 +17,7 @@ class FeedbackView extends StatefulWidget {
   State<FeedbackView> createState() => _FeedbackViewState();
 }
 
+/// Tracks the selected filter and displays the submission list or selected grade.
 class _FeedbackViewState extends State<FeedbackView> {
   int filter = 0;
 

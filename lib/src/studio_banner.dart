@@ -1,5 +1,6 @@
 part of '../main.dart';
 
+/// Shows the studio heading and paints a patterned background behind it.
 class StudioBanner extends StatelessWidget {
   const StudioBanner({
     super.key,
@@ -54,6 +55,7 @@ class StudioBanner extends StatelessWidget {
   );
 }
 
+/// Draws the decorative banner pattern within the available canvas.
 class BannerPaint extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {

@@ -1,5 +1,6 @@
 part of '../main.dart';
 
+/// Displays code suggestions and forwards accepted completions to the active answer.
 class CodeEditor extends StatelessWidget {
   const CodeEditor({
     super.key,

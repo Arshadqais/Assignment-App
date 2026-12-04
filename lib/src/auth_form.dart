@@ -1,5 +1,6 @@
 part of '../main.dart';
 
+/// Collects credentials for sign-in or registration in the selected portal.
 class AuthForm extends StatefulWidget {
   const AuthForm({super.key, required this.role, required this.onSignedIn});
   final String role;
@@ -9,6 +10,7 @@ class AuthForm extends StatefulWidget {
   State<AuthForm> createState() => _AuthFormState();
 }
 
+/// Owns the input controllers, submits authentication requests, and reports errors.
 class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
   final name = TextEditingController();
   final email = TextEditingController();
