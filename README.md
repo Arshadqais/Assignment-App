@@ -78,7 +78,16 @@ Apply five percent interest in monthly_update.
 
 ## Coding assignments with multiple questions
 
-Choose a programming language in **New assignment or quiz**, then use **Add question** to create up to six questions in the same language. Give each question its own instructions, optional reference solution and marks on the paper. Students can switch between questions without losing their code or latest run output. **Check code** and **Run** apply to the selected question. **Submit and grade** sends all answers together. The grader evaluates each question against its own marked parts and optional reference, then totals the points and applies the assignment's tab-switch deduction. Use **Feedback** in the Marks drawer to inspect the results for each question.
+Choose a programming language and put up to six numbered questions in one question paper. For example:
+
+```text
+Question 1: Print a multiplication table. marks(10)
+Question 2: Print hello world. marks(5)
+```
+
+Paste or attach one optional teacher reference and label each solution with its question number. In Python, put `# Solution 1` and `# Solution 2` on their own lines at the start of their respective solutions. Use `// Solution 1` and `// Solution 2` in C++, Java, C#, or Dart. **Check marks and reference** previews the point limits and reference matches. The teacher reference editor supports the same code suggestions and Tab acceptance as the student editor.
+
+Students use one editor and the same numbered comments. **Check code** and **Run** use the complete file. For grading, each numbered section is matched to its question and optional reference; marks and feedback are reported per question. Code before the first numbered comment can be used by the complete program, so put any code you want graded inside the relevant solution section.
 
 Marks colors follow the final percentage. Scores of 90% and above use dark green, 80–89% lighter green, 70–79% gold, 60–69% amber, 50–59% orange, and below 50% red.
 
@@ -116,6 +125,6 @@ Set `OPENAI_API_KEY` in the server process to use AI grading. Optionally set `OP
 
 The grader compares the answer with the reference and evaluates the marked steps in each part. The match percentage is the earned points divided by the possible rubric points, before tab deductions. The app immediately publishes the final score and feedback. The teacher report also lists errors or missing evidence and separate same-assessment peer similarity signals.
 
-If AI is unavailable, the app labels the result as a fallback and estimates part marks from requirement term coverage. This fallback checks wording and tokens, so paraphrases and alternative implementations may score differently. Previously submitted results keep their original release status.
+If AI is unavailable, the app labels the result as a fallback and estimates part marks from requirement and reference term coverage. This fallback checks wording and tokens, so paraphrases and alternative implementations may score differently. Previously submitted results keep their original release status.
 
 This single-machine demo stores accounts, class memberships, assignments, and feedback locally in `.assignment-data/`. Demo records created before classroom accounts stay in that file and are outside the class-scoped portals. Use fictitious data and keep the server on loopback. English OCR accuracy varies with handwriting and photo quality. Code runs in restricted containers. Compiler diagnostics appear in the assignment workspace. Automated unit-test grading, document-level mistake annotations and external plagiarism search remain future work.

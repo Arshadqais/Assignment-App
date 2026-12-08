@@ -1,24 +1,5 @@
 part of '../main.dart';
 
-class QuestionFields {
-  final prompt = TextEditingController();
-  final reference = TextEditingController();
-  String? promptFile;
-  String? referenceFile;
-  Json? marks;
-
-  Json get value => {
-    'prompt': prompt.text,
-    'reference': reference.text,
-    'marking': 'paper',
-  };
-
-  void dispose() {
-    prompt.dispose();
-    reference.dispose();
-  }
-}
-
 /// Lets teachers write assessment questions, reference answers, and marks from the question paper.
 class PublishForm extends StatefulWidget {
   const PublishForm({
@@ -36,11 +17,40 @@ class PublishForm extends StatefulWidget {
 class _PublishFormState extends State<PublishForm>
     with RequestState<PublishForm> {
   final name = TextEditingController();
-  final questions = [QuestionFields()];
+  final prompt = TextEditingController();
+  final reference = TextEditingController();
+  final referenceFocus = FocusNode();
+  String? promptFile;
+  String? referenceFile;
+  Json? marks;
+  Json? checkedPaper;
+
+  bool get coding => codeLanguages.contains(kind);
+
+  @override
+  void initState() {
+    super.initState();
+    reference.addListener(clearMarks);
+    prompt.addListener(clearMarks);
+  }
+
+  void clearMarks() {
+    if (marks != null &&
+        (checkedPaper?['prompt'] != prompt.text ||
+            checkedPaper?['reference'] != reference.text)) {
+      setState(() => marks = null);
+    }
+  }
+
+  Json get paper => {
+    'prompt': prompt.text,
+    'reference': reference.text,
+    'kind': kind,
+  };
   String kind = 'Written';
   DateTime? deadline;
 
-  void pickAttachment(QuestionFields question, {required bool reference}) {
+  void pickAttachment({required bool isReference}) {
     final picker = web.HTMLInputElement()
       ..type = 'file'
       ..accept = '.pdf,.docx,.txt,.md,.py,.cpp,.java,.cs,.dart,.png,.jpg,.jpeg';
@@ -51,7 +61,7 @@ class _PublishFormState extends State<PublishForm>
         if (file.size > 5 * 1024 * 1024) {
           throw Exception('Attachments must be 5 MB or smaller.');
         }
-        final controller = reference ? question.reference : question.prompt;
+        final controller = isReference ? reference : prompt;
         final bytes = (await file.arrayBuffer().toDart).toDart.asUint8List();
         final response = await api('paper-text', {
           'filename': file.name,
@@ -59,14 +69,13 @@ class _PublishFormState extends State<PublishForm>
         });
         if (!mounted) return;
         final text = response['text'] as String;
+        final edited = controller.text;
+        controller.text = edited.trim().isEmpty ? text : '$edited\n\n$text';
         setState(() {
-          final edited = controller.text;
-          controller.text = edited.trim().isEmpty ? text : '$edited\n\n$text';
-          if (reference) {
-            question.referenceFile = file.name;
+          if (isReference) {
+            referenceFile = file.name;
           } else {
-            question.promptFile = file.name;
-            question.marks = null;
+            promptFile = file.name;
           }
         });
       });
@@ -74,14 +83,11 @@ class _PublishFormState extends State<PublishForm>
     picker.click();
   }
 
-  Widget attachmentButton(QuestionFields question, {bool reference = false}) =>
-      OutlinedButton.icon(
-        onPressed: pending
-            ? null
-            : () => pickAttachment(question, reference: reference),
-        icon: const Icon(Icons.attach_file),
-        label: Text(reference ? 'Attach reference' : 'Attach question paper'),
-      );
+  Widget attachmentButton({bool isReference = false}) => OutlinedButton.icon(
+    onPressed: pending ? null : () => pickAttachment(isReference: isReference),
+    icon: const Icon(Icons.attach_file),
+    label: Text(isReference ? 'Attach reference' : 'Attach question paper'),
+  );
 
   Widget attachmentName(String filename) => Padding(
     padding: const EdgeInsets.only(top: 6),
@@ -112,9 +118,9 @@ class _PublishFormState extends State<PublishForm>
   @override
   void dispose() {
     name.dispose();
-    for (final question in questions) {
-      question.dispose();
-    }
+    prompt.dispose();
+    reference.dispose();
+    referenceFocus.dispose();
     super.dispose();
   }
 
@@ -142,7 +148,12 @@ class _PublishFormState extends State<PublishForm>
               for (final language in codeLanguages)
                 DropdownMenuItem(value: language, child: Text(language)),
             ],
-            onChanged: (value) => setState(() => kind = value!),
+            onChanged: pending
+                ? null
+                : (value) => setState(() {
+                    kind = value!;
+                    marks = null;
+                  }),
           ),
         ),
         OutlinedButton.icon(
@@ -157,100 +168,86 @@ class _PublishFormState extends State<PublishForm>
           ),
         ),
         const SizedBox(height: 12),
-        for (final (index, question)
-            in (codeLanguages.contains(kind) ? questions : questions.take(1))
-                .indexed)
-          Column(
-            key: ObjectKey(question),
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (codeLanguages.contains(kind)) ...[
-                title('Question ${index + 1}'),
-                if (index > 0)
-                  TextButton(
-                    onPressed: pending
-                        ? null
-                        : () {
-                            setState(() => questions.remove(question));
-                            WidgetsBinding.instance.addPostFrameCallback(
-                              (_) => question.dispose(),
-                            );
-                          },
-                    child: Text('Remove question ${index + 1}'),
-                  ),
-              ],
-              field(
-                kind == 'Quiz' ? 'Quiz questions' : 'Question paper',
-                question.prompt,
-                lines: 8,
-                onChanged: (_) {
-                  setState(() => question.marks = null);
-                },
-              ),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                children: [
-                  attachmentButton(question),
-                  OutlinedButton.icon(
-                    onPressed: pending || question.prompt.text.trim().isEmpty
-                        ? null
-                        : () => run(() async {
-                            final prompt = question.prompt.text;
-                            final marks = await api('paper-marks', {
-                              'prompt': prompt,
-                            });
-                            if (mounted && question.prompt.text == prompt) {
-                              setState(() => question.marks = marks);
-                            }
-                          }),
-                    icon: const Icon(Icons.fact_check_outlined),
-                    label: const Text('Check marks'),
-                  ),
-                ],
-              ),
-              if (question.promptFile case final filename?)
-                attachmentName(filename),
-              if (question.marks case final marks?)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      Chip(label: Text("Total: ${marks['total']} marks")),
-                      for (final part in rows(marks['parts']))
-                        Chip(
-                          label: Text("${part['label']} · ${part['points']}"),
-                        ),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 14),
-              field(
-                'Teacher reference solution (optional)',
-                question.reference,
-                lines: 4,
-              ),
-              attachmentButton(question, reference: true),
-              if (question.referenceFile case final filename?)
-                attachmentName(filename),
-              const SizedBox(height: 12),
-            ],
+        if (coding)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Text(
+              'For multiple questions, number them in this paper and '
+              'include the marks on each question heading.',
+            ),
           ),
+        field(
+          kind == 'Quiz' ? 'Quiz questions' : 'Question paper',
+          prompt,
+          lines: 8,
+          onChanged: (_) => setState(() {}),
+        ),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            attachmentButton(),
+            OutlinedButton.icon(
+              onPressed: pending || prompt.text.trim().isEmpty
+                  ? null
+                  : () => run(() async {
+                      final snapshot = paper;
+                      final result = await api('paper-marks', snapshot);
+                      if (mounted &&
+                          snapshot.entries.every(
+                            (entry) => paper[entry.key] == entry.value,
+                          )) {
+                        setState(() {
+                          checkedPaper = snapshot;
+                          marks = result;
+                        });
+                      }
+                    }),
+              icon: const Icon(Icons.fact_check_outlined),
+              label: Text(coding ? 'Check marks and reference' : 'Check marks'),
+            ),
+          ],
+        ),
+        if (promptFile case final filename?) attachmentName(filename),
+        if (marks case final result?)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                Chip(label: Text("Total: ${result['total']} marks")),
+                for (final part in rows(result['parts']))
+                  Chip(label: Text("${part['label']} · ${part['points']}")),
+                for (final number in result['reference_matches'] as List)
+                  Chip(label: Text('Reference matched to Question $number')),
+              ],
+            ),
+          ),
+        const SizedBox(height: 14),
+        if (coding) ...[
+          CodeEditor(
+            language: kind,
+            controller: reference,
+            editorFocus: referenceFocus,
+            label: 'Teacher reference solution (optional)',
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              'For a numbered paper, start each reference with '
+              '${kind == 'Python' ? '#' : '//'} Solution 1, then use the matching number for each question.',
+            ),
+          ),
+        ] else
+          field('Teacher reference solution (optional)', reference, lines: 4),
+        attachmentButton(isReference: true),
+        if (referenceFile case final filename?) attachmentName(filename),
         const SizedBox(height: 12),
         status(),
         Wrap(
           spacing: 10,
           children: [
-            if (codeLanguages.contains(kind))
-              OutlinedButton.icon(
-                onPressed: pending || questions.length >= 6
-                    ? null
-                    : () => setState(() => questions.add(QuestionFields())),
-                icon: const Icon(Icons.add),
-                label: const Text('Add question'),
-              ),
             FilledButton(
               onPressed: pending
                   ? null
@@ -261,14 +258,8 @@ class _PublishFormState extends State<PublishForm>
                       await api('publish', {
                         'class_id': widget.classroom,
                         'title': name.text,
-                        if (codeLanguages.contains(kind) &&
-                            questions.length > 1)
-                          'questions': questions
-                              .map((question) => question.value)
-                              .toList()
-                        else
-                          ...questions.first.value,
-                        'kind': kind,
+                        ...paper,
+                        'marking': 'paper',
                         'deadline': due.toUtc().toIso8601String(),
                       });
                       if (mounted) await widget.onSaved();

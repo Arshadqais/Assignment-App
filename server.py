@@ -182,12 +182,12 @@ PAPER_COMMON_WORDS = frozenset(
 )
 
 
-def auto_grade(assignment, submission):
+def auto_grade(assignment, submission, *, check_syntax=True):
     answer = submission["answer"]
     answer_words = f" {' '.join(words(answer))} "
     kind = assignment["kind"]
-    syntax = syntax_issue(answer) if kind == "Python" else None
-    if kind in RUNNERS and kind != "Python":
+    syntax = syntax_issue(answer) if check_syntax and kind == "Python" else None
+    if check_syntax and kind in RUNNERS and kind != "Python":
         try:
             syntax = run_code(kind, answer, check=True)["diagnostic"]
         except ValueError:
@@ -211,7 +211,7 @@ def auto_grade(assignment, submission):
                 if terms:
                     covered.append(len(terms & answer_terms) / len(terms))
             estimate = sum(covered) / len(covered) if covered else 0
-            scores.append(round(row["points"] * estimate))
+            scores.append(round(row["points"] * max(estimate, coverage)))
             part_feedback.append(f'{row["clo"]}: {estimate:.0%} of requirement terms found on average.')
             continue
         phrases = [phrase.strip() for phrase in row["evidence"].split(",") if words(phrase)]
@@ -234,7 +234,12 @@ def auto_grade(assignment, submission):
     if part_feedback:
         grade.update(
             source="Question paper fallback",
-            feedback="Estimated marks use term coverage in the written steps.\n" + "\n".join(part_feedback),
+            feedback=(
+                ("Estimated marks use the higher of step and reference term coverage. "
+                 f"The answer covers {coverage:.0%} of the reference terms.\n"
+                 if assignment["reference"] else "Estimated marks use term coverage in the written steps.\n")
+                + "\n".join(part_feedback)
+            ),
         )
     key = os.getenv("OPENAI_API_KEY")
     if key:
@@ -247,15 +252,21 @@ def auto_grade(assignment, submission):
     return grade
 
 
-def grade_questions(assignment, parts):
+def grade_questions(assignment, parts, *, check_syntax=True):
     results = []
     covered_points = 0
+    reference_points = 0
     for question, part in zip(assignment["questions"], parts, strict=True):
         target = question | {"kind": assignment["kind"]}
-        grade = auto_grade(target, part)
-        coverage = reference_coverage(target, part["answer"])
-        covered_points += coverage * sum(row["points"] for row in question["rubric"])
-        results.append(grade | {"reference_coverage_percent": round(100 * coverage, 1)})
+        grade = auto_grade(target, part, check_syntax=check_syntax)
+        coverage = None
+        if question["reference"]:
+            coverage = reference_coverage(target, part["answer"])
+            points = sum(row["points"] for row in question["rubric"])
+            covered_points += coverage * points
+            reference_points += points
+        results.append(grade | {"reference_coverage_percent": round(100 * coverage, 1)
+                                if coverage is not None else None})
 
     sources = {grade["source"] for grade in results}
     findings = [
@@ -264,8 +275,8 @@ def grade_questions(assignment, parts):
     ]
     return {
         "scores": [score for grade in results for score in grade["scores"]],
-        "reference_coverage_percent": round(
-            100 * covered_points / sum(row["points"] for row in assignment["rubric"]), 1
+        "reference_coverage_percent": (
+            round(100 * covered_points / reference_points, 1) if reference_points else None
         ),
         "feedback": "\n\n".join(f'Question {index} · {grade["feedback"]}'
                                  for index, grade in enumerate(results, 1)),
@@ -281,7 +292,7 @@ def release_grade(grade, assignment, tab_switches, answer):
     maximum = sum(row["points"] for row in assignment["rubric"])
     deduction = min(base, tab_switches)
     coverage = grade.get("reference_coverage_percent")
-    if coverage is None and assignment["reference"]:
+    if coverage is None and assignment["reference"] and not assignment.get("questions"):
         coverage = round(100 * reference_coverage(assignment, answer), 1)
     return {
         "scores": grade["scores"],
@@ -563,14 +574,116 @@ TOTAL_MARKS = re.compile(
 )
 PART_MARKS = re.compile(
     r"^(?P<label>.+?)\s*(?:[\[(]\s*(?P<bracket>\d+)\s*(?:marks?|points?)\s*[\])]"
-    r"|[-–—:]\s*(?P<unbracketed>\d+)\s*(?:marks?|points?))\s*[.:]?$",
+    r"|[-–—:]\s*(?P<unbracketed>\d+)\s*(?:marks?|points?)"
+    r"|(?:marks?|points?)\s*\(\s*(?P<marks_first>\d+)\s*\))\s*[.:]?$",
     re.IGNORECASE,
 )
 MAX_PAPER_TEXT = 24000
+MAX_QUESTION_SOURCE = 12000
+MAX_COMBINED_SOURCE = 6 * MAX_QUESTION_SOURCE
+
+
+QUESTION_HEADING = re.compile(
+    r"^(?:question|qeustion|quesiton|q)\s*(\d+)(?=\s|[:.)–—-]|$)", re.IGNORECASE,
+)
+SOLUTION_HEADING = re.compile(
+    r"^(?:solution|solutin|answer|question|q)\s*(\d+)\s*[:.)–—-]?\s*$", re.IGNORECASE,
+)
+
+
+def heading_points(mark):
+    return int(mark["bracket"] or mark["unbracketed"] or mark["marks_first"])
+
+
+def paper_heading(line):
+    return line.strip().strip("#* " + chr(92))
+
+
+def source_sections(source, kind, *, teacher=False):
+    """Return numbered solution bodies and their zero-based line offsets."""
+    prefix = "#" if kind == "Python" else "//"
+    lines = source.splitlines(keepends=True)
+    headings = []
+    for index, line in enumerate(lines):
+        if line.startswith(prefix):
+            heading = line[len(prefix):].strip()
+        elif teacher and line == line.lstrip():
+            heading = line.strip()
+        else:
+            continue
+        if match := SOLUTION_HEADING.fullmatch(heading):
+            headings.append((index, int(match[1])))
+    sections = {}
+    for position, (index, number) in enumerate(headings):
+        if number in sections:
+            raise ValueError(f"Solution {number} appears more than once.")
+        end = headings[position + 1][0] if position + 1 < len(headings) else len(lines)
+        sections[number] = ("".join(lines[index + 1:end]), index + 1)
+    return sections
+
+
+def validate_sections(sections, count, *, reference=False):
+    expected = set(range(1, count + 1))
+    if unexpected := sections.keys() - expected:
+        raise ValueError(f"Solution {min(unexpected)} has no matching question.")
+    if reference:
+        if not any(body.strip() for body, _ in sections.values()):
+            raise ValueError("Label each reference with its question number, such as Solution 1.")
+        return
+    for number in sorted(expected):
+        if number not in sections or not sections[number][0].strip():
+            raise ValueError(f"Add Solution {number} with its question number.")
+
+
+def numbered_paper(prompt, reference, kind):
+    lines = prompt.splitlines()
+    headings = [(index, int(match[1])) for index, line in enumerate(lines)
+                if (match := QUESTION_HEADING.match(paper_heading(line)))]
+    if len(headings) < 2:
+        return None
+    if len(headings) > 6 or [number for _, number in headings] != list(range(1, len(headings) + 1)):
+        raise ValueError("Number the questions in order from Question 1, with up to 6 questions.")
+    references = source_sections(reference, kind, teacher=True) if reference.strip() else {}
+    if reference.strip():
+        validate_sections(references, len(headings), reference=True)
+
+    preamble = lines[:headings[0][0]]
+    # A paper-wide total can appear before the questions or after the last one.
+    total_lines = [line for line in preamble if TOTAL_MARKS.match(paper_heading(line).replace("*", ""))]
+    if (TOTAL_MARKS.match(paper_heading(lines[-1]).replace("*", ""))
+            and any(PART_MARKS.fullmatch(paper_heading(line)) for line in lines[headings[-1][0]:-1])):
+        total_lines.append(lines.pop())
+    preamble = [line for line in preamble if line not in total_lines]
+    parts = []
+    for position, (index, number) in enumerate(headings):
+        end = headings[position + 1][0] if position + 1 < len(headings) else len(lines)
+        block = lines[index:end]
+        heading = paper_heading(block[0])
+        mark = PART_MARKS.fullmatch(heading)
+        if mark and any(PART_MARKS.fullmatch(paper_heading(line)) for line in block[1:]):
+            rubric = paper_rubric("\n".join([f"Total Marks: {heading_points(mark)}", *block[1:]]))
+        else:
+            rubric = paper_rubric("\n".join(block))
+            if mark:
+                label = QUESTION_HEADING.sub("", mark["label"], count=1).strip(" *:.)–—-")
+                rubric[0]["clo"] = label[:200] or "Whole question"
+                if rubric[0]["steps"] == mark["label"].strip(" :*-"):
+                    rubric[0]["steps"] = label or "\n".join(block[1:])
+        parts.append({
+            "prompt": "\n".join([*preamble, *block]).strip(),
+            "reference": references.get(number, ("", 0))[0].rstrip(),
+            "rubric": rubric, "marking": "paper",
+        })
+    total = sum(row["points"] for part in parts for row in part["rubric"])
+    for line in total_lines:
+        match = TOTAL_MARKS.match(paper_heading(line).replace("*", ""))
+        if int(match[1] or match[2]) != total:
+            raise ValueError("The question marks must add up to the paper's Total Marks.")
+    return parts
 
 
 def paper_rubric(prompt):
-    lines = [line.strip().strip("#* " + chr(92)) for line in prompt.splitlines()]
+    lines = [paper_heading(line) for line in prompt.splitlines()]
     totals = {int(match[1] or match[2]) for line in lines if (match := TOTAL_MARKS.match(line.replace("*", "")))}
     if len(totals) > 1:
         raise ValueError("The question paper lists conflicting total marks.")
@@ -587,7 +700,7 @@ def paper_rubric(prompt):
     for position, (index, mark) in enumerate(headings):
         end = headings[position + 1][0] if position + 1 < len(headings) else len(lines)
         label = mark["label"].strip(" :*-") if mark else "Whole question"
-        points = int(mark["bracket"] or mark["unbracketed"]) if mark else total
+        points = heading_points(mark) if mark else total
         if not label or not 1 <= points <= 1000:
             raise ValueError("Every marked part needs a label and between 1 and 1000 marks.")
         steps = "\n".join(line for line in lines[index + 1:end] if line and not TOTAL_MARKS.match(line.replace("*", "")))
@@ -640,16 +753,20 @@ def read_paper(data):
         raise ValueError("Could not extract text from that attachment.") from error
     if not text.strip() or len(text) > MAX_PAPER_TEXT:
         raise ValueError(f"The attachment must contain 1 to {MAX_PAPER_TEXT:,} characters of readable text.")
-    return text.strip()
+    return text.rstrip()
+
+
+def paper_reference(data):
+    reference = data.get("reference", "")
+    if not isinstance(reference, str) or len(reference) > MAX_PAPER_TEXT:
+        raise ValueError("The reference solution is too long.")
+    return reference
 
 
 def assessment_question(data):
     if data.get("marking") == "paper":
         prompt = required(data, "prompt", MAX_PAPER_TEXT)
-        reference = data.get("reference", "")
-        if not isinstance(reference, str) or len(reference) > MAX_PAPER_TEXT:
-            raise ValueError("The reference solution is too long.")
-        return {"prompt": prompt, "reference": reference.strip(), "rubric": paper_rubric(prompt),
+        return {"prompt": prompt, "reference": paper_reference(data).rstrip(), "rubric": paper_rubric(prompt),
                 "marking": "paper"}
     rubric = data.get("rubric")
     if not isinstance(rubric, list) or not 1 <= len(rubric) <= 12:
@@ -668,12 +785,22 @@ def assessment_question(data):
 def assessment_questions(data, kind):
     questions = data.get("questions")
     if questions is None:
-        return assessment_question(data)
+        if kind not in RUNNERS or data.get("marking") != "paper":
+            return assessment_question(data)
+        prompt = required(data, "prompt", MAX_PAPER_TEXT)
+        reference = paper_reference(data)
+        questions = numbered_paper(prompt, reference, kind)
+        if questions is None:
+            return assessment_question(data)
+        return combined_assessment(questions) | {"prompt": prompt, "reference": reference}
     if kind not in RUNNERS or not isinstance(questions, list) or not 2 <= len(questions) <= 6:
         raise ValueError("Choose between 2 and 6 questions for a multi-question coding assignment.")
     if any(not isinstance(question, dict) for question in questions):
         raise ValueError("Enter a prompt, reference and rubric for each question.")
-    questions = [assessment_question(question) for question in questions]
+    return combined_assessment([assessment_question(question) for question in questions])
+
+
+def combined_assessment(questions):
     return {
         "questions": questions,
         "prompt": "\n\n".join(f'Question {index}\n{q["prompt"]}' for index, q in enumerate(questions, 1)),
@@ -945,7 +1072,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return ocr(data)
             if self.path in ("/api/run", "/api/check"):
                 kind = required(data | {"kind": data.get("kind", "Python")}, "kind", 20)
-                return run_code(kind, required(data, "answer", preserve=True),
+                return run_code(kind, required(data, "answer", MAX_COMBINED_SOURCE, preserve=True),
                                 check=self.path == "/api/check")
             if self.path == "/api/submit":
                 return self.submit(data, user)
@@ -977,8 +1104,12 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == "/api/paper-text":
             return {"text": read_paper(data)}
         if self.path == "/api/paper-marks":
-            criteria = paper_rubric(required(data, "prompt", MAX_PAPER_TEXT))
-            return {"parts": [{"label": row["clo"], "points": row["points"]} for row in criteria],
+            assessment = assessment_questions(data | {"marking": "paper"}, data.get("kind", "Written"))
+            criteria = assessment["rubric"]
+            questions = assessment.get("questions", [assessment] if data.get("kind") in RUNNERS else [])
+            return {"reference_matches": [index for index, question in enumerate(questions, 1)
+                                          if question["reference"].strip()],
+                    "parts": [{"label": row["clo"], "points": row["points"]} for row in criteria],
                     "total": sum(row["points"] for row in criteria)}
         with LOCK:
             store = read_store()
@@ -1046,7 +1177,20 @@ class Handler(SimpleHTTPRequestHandler):
             raise ValueError("Invalid answer paste count.")
         questions = assignment.get("questions")
         parts = []
-        if questions:
+        if questions and "answer" in data:
+            answer = required(data, "answer", len(questions) * MAX_QUESTION_SOURCE, preserve=True)
+            sections = source_sections(answer, assignment["kind"])
+            validate_sections(sections, len(questions))
+            locations = paste_locations(answer, data.get("paste_samples", []), paste_count)
+            for number in range(1, len(questions) + 1):
+                source, offset = sections[number]
+                end = offset + len(source.splitlines())
+                local = [
+                    location | {"line": location["line"] - offset, "end_line": location["end_line"] - offset}
+                    for location in locations if offset < location["line"] <= location["end_line"] <= end
+                ]
+                parts.append({"answer": source, "paste_locations": local})
+        elif questions:
             responses = data.get("answers")
             if (not isinstance(responses, list) or len(responses) != len(questions)
                     or any(not isinstance(part, dict) for part in responses)):
@@ -1075,7 +1219,7 @@ class Handler(SimpleHTTPRequestHandler):
         }
         if parts:
             submission["questions"] = parts
-            grade = grade_questions(assignment, parts)
+            grade = grade_questions(assignment, parts, check_syntax="answer" not in data)
         else:
             grade = auto_grade(assignment, submission)
         submission["draft"] = grade

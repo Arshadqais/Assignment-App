@@ -15,31 +15,17 @@ class SubmissionForm extends StatefulWidget {
   State<SubmissionForm> createState() => _SubmissionFormState();
 }
 
-class QuestionDraft {
+/// Keeps one submission draft and records student activity.
+class _SubmissionFormState extends State<SubmissionForm>
+    with RequestState<SubmissionForm> {
   final answer = TextEditingController();
-  final focus = FocusNode();
+  final answerFocus = FocusNode();
   final pasteSamples = <String>[];
   String? diagnostic;
   String? revision;
   bool codePassed = false;
-
-  void dispose() {
-    focus.dispose();
-    answer.dispose();
-  }
-}
-
-/// Keeps per-question drafts, records activity, and sends the completed submission.
-class _SubmissionFormState extends State<SubmissionForm>
-    with RequestState<SubmissionForm> {
-  late final List<Json> questions;
-  late final List<QuestionDraft> drafts;
-  int active = 0;
-
-  QuestionDraft get draft => drafts[active];
-  TextEditingController get answer => draft.answer;
-  FocusNode get answerFocus => draft.focus;
-  bool get multiQuestion => questions.length > 1;
+  bool get multiQuestion =>
+      rows(widget.assignment['questions'] ?? []).length > 1;
   final reflection = TextEditingController();
   final events = <String>[];
   Uint8List? photo;
@@ -50,7 +36,6 @@ class _SubmissionFormState extends State<SubmissionForm>
   late final JSFunction visibility;
   late final JSFunction pasteListener;
   late int pasteCount;
-  final sampledDrafts = <QuestionDraft>[];
 
   bool get coding => codeLanguages.contains(widget.assignment['kind']);
   String get pasteKey => '$switchKey:paste';
@@ -61,11 +46,6 @@ class _SubmissionFormState extends State<SubmissionForm>
   @override
   void initState() {
     super.initState();
-    questions = rows(widget.assignment['questions'] ?? []);
-    drafts = List.generate(
-      questions.isEmpty ? 1 : questions.length,
-      (_) => QuestionDraft(),
-    );
     tabSwitches =
         int.tryParse(web.window.sessionStorage.getItem(switchKey) ?? '') ?? 0;
     wasHidden = web.document.hidden;
@@ -97,9 +77,8 @@ class _SubmissionFormState extends State<SubmissionForm>
   void dispose() {
     web.document.removeEventListener('visibilitychange', visibility);
     web.document.removeEventListener('paste', pasteListener);
-    for (final item in drafts) {
-      item.dispose();
-    }
+    answerFocus.dispose();
+    answer.dispose();
     reflection.dispose();
     super.dispose();
   }
@@ -115,11 +94,8 @@ class _SubmissionFormState extends State<SubmissionForm>
     pasteCount++;
     final normalized = text.replaceAll('\r\n', '\n').trim();
     if (normalized.isNotEmpty) {
-      if (sampledDrafts.length == 20) {
-        sampledDrafts.removeAt(0).pasteSamples.removeAt(0);
-      }
-      sampledDrafts.add(draft);
-      draft.pasteSamples.add(String.fromCharCodes(normalized.runes.take(240)));
+      if (pasteSamples.length == 20) pasteSamples.removeAt(0);
+      pasteSamples.add(String.fromCharCodes(normalized.runes.take(240)));
     }
     web.window.sessionStorage.setItem(pasteKey, '$pasteCount');
     record('Text pasted into the answer editor');
@@ -209,38 +185,25 @@ class _SubmissionFormState extends State<SubmissionForm>
                 setState(() => instructions = values.single),
           ),
           const SizedBox(height: 14),
-          if (multiQuestion) ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                for (final (index, _) in questions.indexed)
-                  ChoiceChip(
-                    label: Text('Question ${index + 1}'),
-                    selected: active == index,
-                    onSelected: pending
-                        ? null
-                        : (_) {
-                            answerFocus.unfocus();
-                            setState(() => active = index);
-                          },
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SelectableText(questions[active]['prompt'] as String),
-            const SizedBox(height: 12),
-          ] else if (instructions || quiz || closed)
+          if (instructions || quiz || closed)
             SelectableText(widget.assignment['prompt'] as String),
           if (!instructions && !closed) ...[
-            if (coding)
+            if (coding) ...[
+              if (multiQuestion)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    'Use one code file. Start each answer with '
+                    '${language == 'Python' ? '#' : '//'} Solution 1, then '
+                    'use the matching number for each question.',
+                  ),
+                ),
               CodeEditor(
-                key: ValueKey(active),
                 language: language,
                 controller: answer,
                 editorFocus: answerFocus,
-              )
-            else
+              ),
+            ] else
               field(
                 quiz
                     ? 'Quiz answers'
@@ -272,8 +235,8 @@ class _SubmissionFormState extends State<SubmissionForm>
                               'kind': language,
                             });
                             if (!mounted) return;
-                            draft.codePassed = result['diagnostic'] == null;
-                            draft.diagnostic =
+                            codePassed = result['diagnostic'] == null;
+                            diagnostic =
                                 result['diagnostic'] as String? ??
                                 '$language code check passed.';
                             record('$language code checked');
@@ -297,8 +260,8 @@ class _SubmissionFormState extends State<SubmissionForm>
                               'kind': language,
                             });
                             if (!mounted) return;
-                            draft.codePassed = result['ok'] == true;
-                            draft.diagnostic = result['output'] as String;
+                            codePassed = result['ok'] == true;
+                            diagnostic = result['output'] as String;
                             record(
                               result['ok'] == true
                                   ? '$language run completed'
@@ -313,9 +276,9 @@ class _SubmissionFormState extends State<SubmissionForm>
                       ? null
                       : () {
                           if (answer.text.trim().isEmpty ||
-                              draft.revision == answer.text)
+                              revision == answer.text)
                             return;
-                          draft.revision = answer.text;
+                          revision = answer.text;
                           record('Revision saved');
                         },
                   child: const Text('Record revision'),
@@ -334,19 +297,19 @@ class _SubmissionFormState extends State<SubmissionForm>
                   ),
                 ),
               ),
-            if (draft.diagnostic != null)
+            if (diagnostic != null)
               Container(
                 width: double.infinity,
                 margin: const EdgeInsets.only(top: 12),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: draft.codePassed
+                  color: codePassed
                       ? const Color(0xffe3f6ec)
                       : const Color(0xfffbe8e9),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: SelectableText(
-                  draft.diagnostic!,
+                  diagnostic!,
                   style: const TextStyle(fontFamily: codeFont),
                 ),
               ),
@@ -367,31 +330,12 @@ class _SubmissionFormState extends State<SubmissionForm>
               onPressed: pending
                   ? null
                   : () => run(() async {
-                      final blank = drafts.indexWhere(
-                        (item) => item.answer.text.trim().isEmpty,
-                      );
-                      if (multiQuestion && blank != -1) {
-                        setState(() => active = blank);
-                        throw Exception(
-                          'Enter an answer for question ${blank + 1}.',
-                        );
-                      }
                       submitting = true;
                       try {
                         await api('submit', {
                           'assignment': widget.assignment['id'],
-                          if (multiQuestion)
-                            'answers': [
-                              for (final item in drafts)
-                                {
-                                  'answer': item.answer.text,
-                                  'paste_samples': item.pasteSamples,
-                                },
-                            ]
-                          else ...{
-                            'answer': answer.text,
-                            'paste_samples': draft.pasteSamples,
-                          },
+                          'answer': answer.text,
+                          'paste_samples': pasteSamples,
                           'reflection': reflection.text,
                           'events': events,
                           'tab_switches': tabSwitches,

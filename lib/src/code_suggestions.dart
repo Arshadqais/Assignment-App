@@ -7,11 +7,13 @@ class CodeEditor extends StatefulWidget {
     required this.language,
     required this.controller,
     required this.editorFocus,
+    this.label,
   });
 
   final String language;
   final TextEditingController controller;
   final FocusNode editorFocus;
+  final String? label;
 
   @override
   State<CodeEditor> createState() => _CodeEditorState();
@@ -155,7 +157,7 @@ class _CodeEditorState extends State<CodeEditor> {
                 enableSuggestions: false,
                 style: const TextStyle(fontFamily: codeFont),
                 decoration: InputDecoration(
-                  labelText: '${widget.language} source',
+                  labelText: widget.label ?? '${widget.language} source',
                   alignLabelWithHint: true,
                 ),
               ),
