@@ -29,7 +29,6 @@ class _SubmissionFormState extends State<SubmissionForm>
   final reflection = TextEditingController();
   final events = <String>[];
   Uint8List? photo;
-  bool instructions = false;
   bool submitting = false;
   late bool wasHidden;
   late int tabSwitches;
@@ -147,212 +146,276 @@ class _SubmissionFormState extends State<SubmissionForm>
     picker.click();
   }
 
+  static const navy = Color(0xff092957);
+  static final toolStyle = FilledButton.styleFrom(
+    backgroundColor: const Color(0xffdbedff),
+    foregroundColor: navy,
+    disabledBackgroundColor: const Color(0xffedf4fc),
+    disabledForegroundColor: const Color(0xff617289),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+  );
+
+  Widget section(String heading, IconData icon, List<Widget> children) => Panel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xffdbedff),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Icon(icon, color: navy),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  heading,
+                  style: const TextStyle(
+                    color: navy,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        ...children,
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final language = widget.assignment['kind'] as String;
     final quiz = language == 'Quiz';
     final closed = deadlinePassed(widget.assignment);
-    return Panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          title(widget.assignment['title'] as String),
-          Text(
-            '$language · ${assessmentDeadlineLabel(context, widget.assignment)}',
-          ),
-          if (closed) const Text('The submission deadline has passed.'),
-          Text('Answer pastes recorded: $pasteCount'),
-          Text(
-            'Tab switches: $tabSwitches · 1 mark deducted per switch',
-            style: const TextStyle(color: muted),
-          ),
-          Text(
-            rows(
-              widget.assignment['rubric'],
-            ).map((row) => row['clo']).join(' · '),
-          ),
-          const SizedBox(height: 12),
-          SegmentedButton<bool>(
-            segments: [
-              ButtonSegment(
-                value: false,
-                label: Text(coding ? 'Submit code' : 'Your answer'),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              title(widget.assignment['title'] as String),
+              Text(
+                '$language · ${assessmentDeadlineLabel(context, widget.assignment)}',
               ),
-              const ButtonSegment(value: true, label: Text('Instructions')),
-            ],
-            selected: {instructions},
-            onSelectionChanged: (values) =>
-                setState(() => instructions = values.single),
-          ),
-          const SizedBox(height: 14),
-          if (instructions || quiz || closed)
-            SelectableText(widget.assignment['prompt'] as String),
-          if (!instructions && !closed) ...[
-            if (coding) ...[
-              if (multiQuestion)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Text(
-                    'Use one code file. Start each answer with '
-                    '${language == 'Python' ? '#' : '//'} Solution 1, then '
-                    'use the matching number for each question.',
-                  ),
-                ),
-              CodeEditor(
-                language: language,
-                controller: answer,
-                editorFocus: answerFocus,
-              ),
-            ] else
-              field(
-                quiz
-                    ? 'Quiz answers'
-                    : 'Written answer or corrected transcription',
-                answer,
-                lines: 9,
-                focusNode: answerFocus,
-              ),
-            if (language == 'Java')
-              const Text(
-                'Use a Main class with a public static void main method.',
-              ),
-            Wrap(
-              spacing: 8,
-              children: [
-                if (coding)
-                  OutlinedButton.icon(
-                    onPressed: pending ? null : pasteCode,
-                    icon: const Icon(Icons.content_paste),
-                    label: const Text('Paste code'),
-                  ),
-                if (coding)
-                  OutlinedButton.icon(
-                    onPressed: pending
-                        ? null
-                        : () => run(() async {
-                            final result = await api('check', {
-                              'answer': answer.text,
-                              'kind': language,
-                            });
-                            if (!mounted) return;
-                            codePassed = result['diagnostic'] == null;
-                            diagnostic =
-                                result['diagnostic'] as String? ??
-                                '$language code check passed.';
-                            record('$language code checked');
-                          }),
-                    icon: const Icon(Icons.rule),
-                    label: const Text('Check code'),
-                  )
-                else if (!quiz)
-                  OutlinedButton.icon(
-                    onPressed: pending ? null : pickImage,
-                    icon: const Icon(Icons.document_scanner_outlined),
-                    label: const Text('Upload photo for OCR'),
-                  ),
-                if (coding)
-                  OutlinedButton.icon(
-                    onPressed: pending
-                        ? null
-                        : () => run(() async {
-                            final result = await api('run', {
-                              'answer': answer.text,
-                              'kind': language,
-                            });
-                            if (!mounted) return;
-                            codePassed = result['ok'] == true;
-                            diagnostic = result['output'] as String;
-                            record(
-                              result['ok'] == true
-                                  ? '$language run completed'
-                                  : '$language run failed',
-                            );
-                          }),
-                    icon: const Icon(Icons.play_arrow),
-                    label: Text('Run $language'),
-                  ),
-                OutlinedButton(
-                  onPressed: pending
-                      ? null
-                      : () {
-                          if (answer.text.trim().isEmpty ||
-                              revision == answer.text)
-                            return;
-                          revision = answer.text;
-                          record('Revision saved');
-                        },
-                  child: const Text('Record revision'),
-                ),
-              ],
-            ),
-            if (photo != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.memory(
-                    photo!,
-                    height: 104,
-                    semanticLabel: 'Uploaded assignment photo',
-                  ),
-                ),
-              ),
-            if (diagnostic != null)
-              Container(
-                width: double.infinity,
-                margin: const EdgeInsets.only(top: 12),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: codePassed
-                      ? const Color(0xffe3f6ec)
-                      : const Color(0xfffbe8e9),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: SelectableText(
-                  diagnostic!,
-                  style: const TextStyle(fontFamily: codeFont),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(
-                '${events.length} assignment activities recorded',
+              if (closed) const Text('The submission deadline has passed.'),
+              Text('Answer pastes recorded: $pasteCount'),
+              Text(
+                'Tab switches: $tabSwitches · 1 mark deducted per switch',
                 style: const TextStyle(color: muted),
               ),
-            ),
+              Text(
+                rows(
+                  widget.assignment['rubric'],
+                ).map((row) => row['clo']).join(' · '),
+              ),
+            ],
+          ),
+        ),
+        section('Instructions', Icons.description_outlined, [
+          SelectableText(widget.assignment['prompt'] as String),
+        ]),
+        if (!closed) ...[
+          section(
+            coding ? 'Code Editor ($language)' : 'Your answer',
+            coding ? Icons.code : Icons.edit_note,
+            [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (coding)
+                    FilledButton.icon(
+                      style: toolStyle,
+                      onPressed: pending ? null : pasteCode,
+                      icon: const Icon(Icons.content_paste),
+                      label: const Text('Paste code'),
+                    ),
+                  if (coding)
+                    FilledButton.icon(
+                      style: toolStyle,
+                      onPressed: pending
+                          ? null
+                          : () => run(() async {
+                              final result = await api('check', {
+                                'answer': answer.text,
+                                'kind': language,
+                              });
+                              if (!mounted) return;
+                              codePassed = result['diagnostic'] == null;
+                              diagnostic =
+                                  result['diagnostic'] as String? ??
+                                  '$language code check passed.';
+                              record('$language code checked');
+                            }),
+                      icon: const Icon(Icons.rule),
+                      label: const Text('Check code'),
+                    )
+                  else if (!quiz)
+                    FilledButton.icon(
+                      style: toolStyle,
+                      onPressed: pending ? null : pickImage,
+                      icon: const Icon(Icons.document_scanner_outlined),
+                      label: const Text('Upload photo for OCR'),
+                    ),
+                  if (coding)
+                    FilledButton.icon(
+                      style: toolStyle,
+                      onPressed: pending
+                          ? null
+                          : () => run(() async {
+                              final result = await api('run', {
+                                'answer': answer.text,
+                                'kind': language,
+                              });
+                              if (!mounted) return;
+                              codePassed = result['ok'] == true;
+                              diagnostic = result['output'] as String;
+                              record(
+                                result['ok'] == true
+                                    ? '$language run completed'
+                                    : '$language run failed',
+                              );
+                            }),
+                      icon: const Icon(Icons.play_arrow),
+                      label: Text('Run $language'),
+                    ),
+                  FilledButton.icon(
+                    style: toolStyle,
+                    icon: const Icon(Icons.history),
+                    onPressed: pending
+                        ? null
+                        : () {
+                            if (answer.text.trim().isEmpty ||
+                                revision == answer.text)
+                              return;
+                            revision = answer.text;
+                            record('Revision saved');
+                          },
+                    label: const Text('Record revision'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (coding) ...[
+                if (multiQuestion)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(
+                      'Use one code file. Start each answer with '
+                      '${language == 'Python' ? '#' : '//'} Solution 1, then '
+                      'use the matching number for each question.',
+                    ),
+                  ),
+                CodeEditor(
+                  language: language,
+                  controller: answer,
+                  editorFocus: answerFocus,
+                ),
+              ] else
+                field(
+                  quiz
+                      ? 'Quiz answers'
+                      : 'Written answer or corrected transcription',
+                  answer,
+                  lines: 9,
+                  focusNode: answerFocus,
+                ),
+              if (language == 'Java')
+                const Text(
+                  'Use a Main class with a public static void main method.',
+                ),
+              if (photo != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.memory(
+                      photo!,
+                      height: 104,
+                      semanticLabel: 'Uploaded assignment photo',
+                    ),
+                  ),
+                ),
+              if (diagnostic != null)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: codePassed
+                        ? const Color(0xffe3f6ec)
+                        : const Color(0xfffbe8e9),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: SelectableText(
+                    diagnostic!,
+                    style: const TextStyle(fontFamily: codeFont),
+                  ),
+                ),
+            ],
+          ),
+          section('Reflection', Icons.rate_review_outlined, [
             field(
               'Reflection (required) · Explain one decision',
               reflection,
               lines: 3,
             ),
-            status(),
-            FilledButton(
-              onPressed: pending
-                  ? null
-                  : () => run(() async {
-                      submitting = true;
-                      try {
-                        await api('submit', {
-                          'assignment': widget.assignment['id'],
-                          'answer': answer.text,
-                          'paste_samples': pasteSamples,
-                          'reflection': reflection.text,
-                          'events': events,
-                          'tab_switches': tabSwitches,
-                          'paste_count': pasteCount,
-                        });
-                        web.window.sessionStorage.removeItem(switchKey);
-                        web.window.sessionStorage.removeItem(pasteKey);
-                        if (mounted) await widget.onSaved();
-                      } finally {
-                        submitting = false;
-                      }
-                    }),
-              child: const Text('Submit and grade'),
+          ]),
+          Panel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    '${events.length} assignment activities recorded',
+                    style: const TextStyle(color: muted),
+                  ),
+                ),
+                status(),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: navy),
+                  icon: const Icon(Icons.send_outlined),
+                  onPressed: pending
+                      ? null
+                      : () => run(() async {
+                          submitting = true;
+                          try {
+                            await api('submit', {
+                              'assignment': widget.assignment['id'],
+                              'answer': answer.text,
+                              'paste_samples': pasteSamples,
+                              'reflection': reflection.text,
+                              'events': events,
+                              'tab_switches': tabSwitches,
+                              'paste_count': pasteCount,
+                            });
+                            web.window.sessionStorage.removeItem(switchKey);
+                            web.window.sessionStorage.removeItem(pasteKey);
+                            if (mounted) await widget.onSaved();
+                          } finally {
+                            submitting = false;
+                          }
+                        }),
+                  label: const Text('Submit and grade'),
+                ),
+              ],
             ),
-          ],
+          ),
         ],
-      ),
+      ],
     );
   }
 }
