@@ -139,7 +139,7 @@ class AnnotatedAnswer extends StatelessWidget {
                               Text(
                                 line.isEmpty ? ' ' : line,
                                 style: coding
-                                    ? const TextStyle(fontFamily: 'monospace')
+                                    ? const TextStyle(fontFamily: codeFont)
                                     : null,
                               ),
                               if (annotations[index + 1]

@@ -347,7 +347,7 @@ class _SubmissionFormState extends State<SubmissionForm>
                 ),
                 child: SelectableText(
                   draft.diagnostic!,
-                  style: const TextStyle(fontFamily: 'monospace'),
+                  style: const TextStyle(fontFamily: codeFont),
                 ),
               ),
             Padding(

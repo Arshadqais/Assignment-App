@@ -4,6 +4,7 @@ const ink = Color(0xff152947);
 const accent = Color(0xff175ab6);
 const muted = Color(0xff52636b);
 const canvas = Color(0xfff0f5fc);
+const codeFont = 'IBM Plex Mono';
 const codeLanguages = ['Python', 'C++', 'Java', 'C#', 'Dart'];
 const stroke = Color(0xffd4e0ef);
 const warning = Color(0xffb72439);

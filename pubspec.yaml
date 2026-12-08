@@ -11,3 +11,13 @@ dependencies:
   web: ^1.1.1
 flutter:
   uses-material-design: true
+  assets:
+    - assets/fonts/Roboto-OFL.txt
+    - assets/fonts/IBMPlexMono-OFL.txt
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: assets/fonts/Roboto.ttf
+    - family: IBM Plex Mono
+      fonts:
+        - asset: assets/fonts/IBMPlexMono-Regular.ttf

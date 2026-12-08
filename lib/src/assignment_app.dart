@@ -11,7 +11,9 @@ class AssignmentApp extends StatelessWidget {
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(seedColor: accent, primary: accent),
       scaffoldBackgroundColor: canvas,
+      fontFamily: 'Roboto',
       textTheme: ThemeData.light().textTheme.apply(
+        fontFamily: 'Roboto',
         bodyColor: ink,
         displayColor: ink,
       ),

@@ -153,7 +153,7 @@ class _CodeEditorState extends State<CodeEditor> {
                 maxLines: 9,
                 autocorrect: false,
                 enableSuggestions: false,
-                style: const TextStyle(fontFamily: 'monospace'),
+                style: const TextStyle(fontFamily: codeFont),
                 decoration: InputDecoration(
                   labelText: '${widget.language} source',
                   alignLabelWithHint: true,
@@ -205,7 +205,7 @@ class _CodeEditorState extends State<CodeEditor> {
                                           : option.word,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
-                                        fontFamily: 'monospace',
+                                        fontFamily: codeFont,
                                       ),
                                     ),
                                   ),
