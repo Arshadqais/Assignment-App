@@ -68,81 +68,97 @@ class PortalDrawer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final teacher = user['role'] == 'teacher';
+    final menu = SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 16, 14, 16),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(17),
+            decoration: BoxDecoration(
+              gradient: headerGradient,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 45,
+                  height: 45,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0x2effffff),
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Icon(
+                    teacher ? Icons.co_present_outlined : Icons.school_outlined,
+                    color: Colors.white,
+                    size: 24,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user['name'] as String,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        teacher ? 'Teacher portal' : 'Student portal',
+                        style: const TextStyle(color: Color(0xffe2f4ff)),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          destination(Icons.school_outlined, 'Classes', onClasses),
+          destination(
+            Icons.event_note_outlined,
+            'Assessment summary',
+            () => onReport(PortalReport.summary),
+          ),
+          destination(
+            Icons.bar_chart_outlined,
+            'Marks',
+            () => onReport(PortalReport.marks),
+          ),
+          destination(
+            Icons.fact_check_outlined,
+            teacher ? 'Submission reports' : 'My feedback',
+            onFeedback,
+          ),
+          const SizedBox(height: 8),
+          destination(Icons.logout, 'Sign out', onSignOut, signOut: true),
+        ],
+      ),
+    );
+
     return Drawer(
       backgroundColor: canvas,
-      child: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(14, 16, 14, 16),
-          children: [
-            Container(
-              padding: const EdgeInsets.all(17),
-              decoration: BoxDecoration(
-                gradient: headerGradient,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 45,
-                    height: 45,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: const Color(0x2effffff),
-                      borderRadius: BorderRadius.circular(13),
-                    ),
-                    child: Icon(
-                      teacher
-                          ? Icons.co_present_outlined
-                          : Icons.school_outlined,
-                      color: Colors.white,
-                      size: 24,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          user['name'] as String,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 19,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          teacher ? 'Teacher portal' : 'Student portal',
-                          style: const TextStyle(color: Color(0xffe2f4ff)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ImageFiltered(
+            imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+            child: Image.asset(
+              'assets/images/campus-library.webp',
+              fit: BoxFit.cover,
+              alignment: const Alignment(0.64, 0),
+              excludeFromSemantics: true,
             ),
-            const SizedBox(height: 18),
-            destination(Icons.school_outlined, 'Classes', onClasses),
-            destination(
-              Icons.event_note_outlined,
-              'Assessment summary',
-              () => onReport(PortalReport.summary),
-            ),
-            destination(
-              Icons.bar_chart_outlined,
-              'Marks',
-              () => onReport(PortalReport.marks),
-            ),
-            destination(
-              Icons.fact_check_outlined,
-              teacher ? 'Submission reports' : 'My feedback',
-              onFeedback,
-            ),
-            const SizedBox(height: 8),
-            destination(Icons.logout, 'Sign out', onSignOut, signOut: true),
-          ],
-        ),
+          ),
+          const ColoredBox(color: Color(0x70f1f5f9)),
+          menu,
+        ],
       ),
     );
   }
