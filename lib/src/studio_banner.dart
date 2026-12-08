@@ -13,46 +13,62 @@ class StudioBanner extends StatelessWidget {
   final bool welcome;
 
   @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(14),
-    child: Stack(
-      children: [
-        Positioned.fill(child: CustomPaint(painter: BannerPaint())),
-        Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: 22,
-            vertical: welcome ? 34 : 20,
-          ),
-          child: Column(
-            crossAxisAlignment: welcome
-                ? CrossAxisAlignment.center
-                : CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: double.infinity,
-                child: Text(
-                  heading,
-                  textAlign: welcome ? TextAlign.center : TextAlign.start,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: welcome ? 34 : 24,
-                    height: 1.05,
-                    fontWeight: FontWeight.w800,
+  Widget build(BuildContext context) {
+    final banner = ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: Stack(
+        children: [
+          Positioned.fill(child: CustomPaint(painter: BannerPaint())),
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: 22,
+              vertical: welcome ? 34 : 20,
+            ),
+            child: Column(
+              crossAxisAlignment: welcome
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: double.infinity,
+                  child: Text(
+                    heading,
+                    textAlign: welcome ? TextAlign.center : TextAlign.start,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: welcome ? 34 : 24,
+                      height: 1.05,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                caption,
-                textAlign: welcome ? TextAlign.center : TextAlign.start,
-                style: const TextStyle(color: Colors.white, fontSize: 15),
-              ),
-            ],
+                const SizedBox(height: 8),
+                Text(
+                  caption,
+                  textAlign: welcome ? TextAlign.center : TextAlign.start,
+                  style: const TextStyle(color: Colors.white, fontSize: 15),
+                ),
+              ],
+            ),
           ),
+        ],
+      ),
+    );
+    if (!welcome || MediaQuery.disableAnimationsOf(context)) return banner;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 650),
+      curve: Curves.easeOutCubic,
+      child: banner,
+      builder: (context, progress, child) => Opacity(
+        opacity: progress,
+        child: Transform.translate(
+          offset: Offset(0, 18 * (1 - progress)),
+          child: child,
         ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 /// Draws the decorative banner pattern within the available canvas.

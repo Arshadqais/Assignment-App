@@ -19,22 +19,22 @@ class Panel extends StatelessWidget {
   );
 }
 
-/// Builds a styled text input with optional sizing and password masking.
+/// Builds a styled single-line or multiline text input.
 Widget field(
   String label,
   TextEditingController controller, {
   int lines = 1,
-  bool code = false,
-  bool number = false,
   FocusNode? focusNode,
+  ValueChanged<String>? onChanged,
 }) => Padding(
   padding: const EdgeInsets.only(bottom: 12),
   child: TextField(
     controller: controller,
     focusNode: focusNode,
     maxLines: lines,
-    style: code ? const TextStyle(fontFamily: 'monospace') : null,
-    keyboardType: number ? TextInputType.number : TextInputType.text,
+    keyboardType: lines > 1 ? TextInputType.multiline : TextInputType.text,
+    textInputAction: lines > 1 ? TextInputAction.newline : null,
+    onChanged: onChanged,
     decoration: InputDecoration(
       labelText: label,
       alignLabelWithHint: lines > 1,

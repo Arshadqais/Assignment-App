@@ -144,7 +144,11 @@ class _FeedbackViewState extends State<FeedbackView> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    title('Marks by CLO'),
+                    title(
+                      release['marking'] == 'paper'
+                          ? 'Marks by part'
+                          : 'Marks by CLO',
+                    ),
                     Text(
                       'Final: $finalScore / $maximum',
                       style: TextStyle(

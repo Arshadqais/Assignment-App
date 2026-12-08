@@ -144,7 +144,9 @@ class SubmissionReport extends StatelessWidget {
               ),
           if (released != null) ...[
             const SizedBox(height: 12),
-            title('Marks by CLO'),
+            title(
+              released['marking'] == 'paper' ? 'Marks by part' : 'Marks by CLO',
+            ),
             for (final (index, criterion) in rows(released['rubric']).indexed)
               ListTile(
                 contentPadding: EdgeInsets.zero,

@@ -1,10 +1,10 @@
 # Assignment Studio
 
-Assignment Studio is a Flutter web prototype for supervised, course-learning-outcome (CLO) assessment. Teachers publish questions, reference solutions and marking criteria. Students write answers, transcribe an image, or run Python, C++, Java, C#, or Dart. The app automatically grades submissions against the teacher reference and rubric. Teachers view read-only reports with grading findings, activity and peer similarity.
+Assignment Studio is a Flutter web prototype for supervised, course-learning-outcome (CLO) assessment. Teachers publish questions, optional reference solutions and question papers with marks. Students write answers, transcribe an image, or run Python, C++, Java, C#, or Dart. The app automatically grades submissions against the teacher reference and rubric. Teachers view read-only reports with grading findings, activity and peer similarity.
 
 ## Run locally
 
-Install Flutter 3.38.9 (Dart 3.10) and Python 3.10+. Install Tesseract with English language data if you want image transcription. Install Docker if you want to run submitted code or check compiled languages.
+Install Flutter 3.38.9 (Dart 3.10) and Python 3.10+. Install Tesseract with English language data if you want image transcription. Install Docker if you want to run submitted code or check compiled languages. Install Poppler (`pdftotext`) for text-based PDF attachments. Scanned pages can be imported as PNG or JPEG with Tesseract.
 
 Clone the repository and open a terminal in the checkout.
 
@@ -59,9 +59,26 @@ docker pull dart:stable
 
 Use standalone programs with standard libraries. Java submissions use `Main.java` and a `Main` class. C# supports a single `Program.cs` on .NET 8. Programs run without network access or interactive input. Python syntax checking also works without Docker.
 
+## Create a question paper
+
+Type or paste the paper, or choose **Attach question paper** to import editable text from a PDF, DOCX, text, Markdown, source code, or supported image. Attach a separate reference solution if you have one. Only the question paper is visible to students.
+
+Put marks on each part heading, for example:
+
+```text
+Total Marks: 10
+Part (a): Define the base class [6 marks]
+Declare an abstract method named monthly_update.
+
+Part (b): Implement the derived class [4 marks]
+Apply five percent interest in monthly_update.
+```
+
+**Check marks** previews the detected parts and total. The app checks the marks again when publishing and rejects a stated total that disagrees with the parts. A paper with only a total is graded as one part. Teachers and students can see the points earned for each part in feedback.
+
 ## Coding assignments with multiple questions
 
-Choose a programming language in **New assignment or quiz**, then use **Add question** to create up to six questions in the same language. Give each question its own instructions, reference solution and CLO rubric. Students can switch between questions without losing their code or latest run output. **Check code** and **Run** apply to the selected question. **Submit and grade** sends all answers together. The grader evaluates each question against its own reference and rubric, then totals the points and applies the assignment's tab-switch deduction. Use **Feedback** in the Marks drawer to inspect the results for each question.
+Choose a programming language in **New assignment or quiz**, then use **Add question** to create up to six questions in the same language. Give each question its own instructions, optional reference solution and marks on the paper. Students can switch between questions without losing their code or latest run output. **Check code** and **Run** apply to the selected question. **Submit and grade** sends all answers together. The grader evaluates each question against its own marked parts and optional reference, then totals the points and applies the assignment's tab-switch deduction. Use **Feedback** in the Marks drawer to inspect the results for each question.
 
 Marks colors follow the final percentage. Scores of 90% and above use dark green, 80–89% lighter green, 70–79% gold, 60–69% amber, 50–59% orange, and below 50% red.
 
@@ -81,12 +98,12 @@ The Flutter frontend has 25 Dart files under `lib/`. `lib/main.dart` starts the 
 
 ## Tab-switch deductions
 
-While an assignment is open, the browser counts each time its page becomes hidden, including switching tabs or minimizing the window. The teacher review shows the recorded count. When the app publishes the grade, the server subtracts one mark per recorded switch from the automatic CLO total, with a minimum final score of zero. The released feedback shows the deduction and final score. The browser reports this activity, so treat it as such when reviewing the work. Counts persist in the same browser tab until submission.
+While an assignment is open, the browser counts each time its page becomes hidden, including switching tabs or minimizing the window. The teacher review shows the recorded count. When the app publishes the grade, the server subtracts one mark per recorded switch from the automatic grade, with a minimum final score of zero. The released feedback shows the deduction and final score. The browser reports this activity, so treat it as such when reviewing the work. Counts persist in the same browser tab until submission.
 
 ## Demonstrate the workflow
 
 1. Open **Teacher portal**, create an account, and choose **Create class** on the dashboard. Enter the class name and subject. The signed-in teacher owns the class. Open the class to copy its join code.
-2. Open the class and select **New assignment or quiz**. Choose Written, Quiz (short answer), or a programming language. Enter the questions, reference, CLO criteria, and deadline date and time. Each assessment lives inside the selected class.
+2. Open the class and select **New assignment or quiz**. Choose Written, Quiz (short answer), or a programming language. Type the question paper or attach a file, add an optional reference solution, and set a deadline. Each assessment lives inside the selected class.
 3. Sign out, open **Student portal**, and create a student account. Select **Join class** and enter the teacher's code. Repeat with another class code to join another class using the same account. See all joined classes with their subjects, teachers, and next deadlines on the dashboard. Open a class or switch classes using the **Class** menu.
 4. Open an assignment. For written work, type an answer or upload a PNG or JPEG and correct the transcription. For coding work, enter the source, check it, and run it. Add a reflection and submit.
 5. Sign back in as the teacher. In **Submission reports**, inspect the answer, automatic grade, errors, missing evidence, activity, and closest peer match.
@@ -97,8 +114,8 @@ While an assignment is open, the browser counts each time its page becomes hidde
 
 Set `OPENAI_API_KEY` in the server process to use AI grading. Optionally set `OPENAI_MODEL` to an OpenAI model that supports JSON responses. The API receives the question, reference, rubric, student answer, and any code diagnostic. Keep the key server-side and use fictitious data for the demo.
 
-The grader compares the answer with the reference and evaluates each CLO. The match percentage is the earned rubric points divided by the possible rubric points, before tab deductions. The app immediately publishes the final score and feedback. The teacher report also lists errors or missing evidence and separate same-assessment peer similarity signals.
+The grader compares the answer with the reference and evaluates the marked steps in each part. The match percentage is the earned points divided by the possible rubric points, before tab deductions. The app immediately publishes the final score and feedback. The teacher report also lists errors or missing evidence and separate same-assessment peer similarity signals.
 
-If AI is unavailable, the app labels the result as a fallback and scores it using reference term coverage and rubric phrase matches. This fallback checks wording and tokens, so paraphrases and alternative implementations may score differently. Previously submitted results keep their original release status.
+If AI is unavailable, the app labels the result as a fallback and estimates part marks from requirement term coverage. This fallback checks wording and tokens, so paraphrases and alternative implementations may score differently. Previously submitted results keep their original release status.
 
 This single-machine demo stores accounts, class memberships, assignments, and feedback locally in `.assignment-data/`. Demo records created before classroom accounts stay in that file and are outside the class-scoped portals. Use fictitious data and keep the server on loopback. English OCR accuracy varies with handwriting and photo quality. Code runs in restricted containers. Compiler diagnostics appear in the assignment workspace. Automated unit-test grading, document-level mistake annotations and external plagiarism search remain future work.
