@@ -57,9 +57,8 @@ class _ClassDialogState extends State<ClassDialog>
   });
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => StudioDialog(
     title: Text(widget.details == null ? action : 'Edit class'),
-    scrollable: true,
     content: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,

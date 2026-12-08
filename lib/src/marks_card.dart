@@ -53,8 +53,7 @@ class MarksCard extends StatelessWidget {
                   final details = api('mark-details/${submission['id']}');
                   showDialog<void>(
                     context: context,
-                    builder: (context) => AlertDialog(
-                      scrollable: true,
+                    builder: (context) => StudioDialog(
                       title: Text("${submission['title']} · Feedback"),
                       content: SizedBox(
                         width: 680,

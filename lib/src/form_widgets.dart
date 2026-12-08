@@ -83,3 +83,47 @@ mixin RequestState<T extends StatefulWidget> on State<T> {
     ],
   );
 }
+
+/// Gives application dialogs the same navy heading and white content surface.
+class StudioDialog extends StatelessWidget {
+  const StudioDialog({
+    super.key,
+    required this.title,
+    required this.content,
+    required this.actions,
+  });
+
+  final Widget title;
+  final Widget content;
+  final List<Widget> actions;
+
+  static const headerColor = Color(0xff062550);
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    backgroundColor: Colors.white,
+    surfaceTintColor: Colors.transparent,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+    clipBehavior: Clip.antiAlias,
+    titlePadding: EdgeInsets.zero,
+    title: ColoredBox(
+      color: headerColor,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 15),
+        child: DefaultTextStyle.merge(
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 22,
+            fontWeight: FontWeight.w700,
+          ),
+          child: title,
+        ),
+      ),
+    ),
+    contentPadding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
+    content: content,
+    actionsPadding: const EdgeInsets.fromLTRB(20, 8, 24, 18),
+    actions: actions,
+  );
+}

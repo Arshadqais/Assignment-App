@@ -11,6 +11,24 @@ class AssignmentApp extends StatelessWidget {
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(seedColor: accent, primary: accent),
       scaffoldBackgroundColor: canvas,
+      datePickerTheme: const DatePickerThemeData(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        headerBackgroundColor: StudioDialog.headerColor,
+        headerForegroundColor: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(22)),
+        ),
+      ),
+      timePickerTheme: const TimePickerThemeData(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(22)),
+        ),
+        hourMinuteColor: Color(0xffe8f2ff),
+        hourMinuteTextColor: StudioDialog.headerColor,
+        dialHandColor: accent,
+      ),
       fontFamily: 'Roboto',
       textTheme: ThemeData.light().textTheme.apply(
         fontFamily: 'Roboto',

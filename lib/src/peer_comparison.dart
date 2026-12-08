@@ -69,9 +69,8 @@ class PeerComparisonDialog extends StatelessWidget {
   final Future<Json> comparison;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => StudioDialog(
     title: const Text('Compare submissions'),
-    scrollable: true,
     content: SizedBox(
       width: 900,
       child: FutureBuilder<Json>(
