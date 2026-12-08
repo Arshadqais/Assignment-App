@@ -19,73 +19,133 @@ class PortalDrawer extends StatelessWidget {
   final ValueChanged<PortalReport> onReport;
   final VoidCallback onSignOut;
 
-  @override
-  Widget build(BuildContext context) => Drawer(
-    child: SafeArea(
-      child: ListView(
-        padding: EdgeInsets.zero,
-        children: [
-          DrawerHeader(
-            decoration: const BoxDecoration(gradient: headerGradient),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                const Icon(
-                  Icons.school_outlined,
-                  color: Colors.white,
-                  size: 30,
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  user['name'] as String,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                Text(
-                  user['role'] == 'teacher'
-                      ? 'Teacher portal'
-                      : 'Student portal',
-                  style: const TextStyle(color: Colors.white),
-                ),
-              ],
+  Widget destination(
+    IconData icon,
+    String label,
+    VoidCallback action, {
+    bool signOut = false,
+  }) {
+    final iconColor = signOut ? warning : accent;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: stroke),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          leading: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: signOut
+                  ? const Color(0xffffecee)
+                  : const Color(0xffe8f2ff),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child: Icon(icon, color: iconColor, size: 20),
+          ),
+          title: Text(
+            label,
+            style: TextStyle(
+              color: signOut ? warning : ink,
+              fontWeight: FontWeight.w600,
             ),
           ),
-          ListTile(
-            leading: const Icon(Icons.school_outlined),
-            title: const Text('Classes'),
-            onTap: onClasses,
-          ),
-          ListTile(
-            leading: const Icon(Icons.event_note_outlined),
-            title: const Text('Assessment summary'),
-            onTap: () => onReport(PortalReport.summary),
-          ),
-          ListTile(
-            leading: const Icon(Icons.bar_chart_outlined),
-            title: const Text('Marks'),
-            onTap: () => onReport(PortalReport.marks),
-          ),
-          ListTile(
-            leading: const Icon(Icons.fact_check_outlined),
-            title: Text(
-              user['role'] == 'teacher' ? 'Submission reports' : 'My feedback',
-            ),
-            onTap: onFeedback,
-          ),
-          const Divider(),
-          ListTile(
-            leading: const Icon(Icons.logout),
-            title: const Text('Sign out'),
-            onTap: onSignOut,
-          ),
-        ],
+          trailing: signOut
+              ? null
+              : const Icon(Icons.chevron_right, color: muted, size: 19),
+          onTap: action,
+        ),
       ),
-    ),
-  );
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final teacher = user['role'] == 'teacher';
+    return Drawer(
+      backgroundColor: canvas,
+      child: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(14, 16, 14, 16),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(17),
+              decoration: BoxDecoration(
+                gradient: headerGradient,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 45,
+                    height: 45,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: const Color(0x2effffff),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Icon(
+                      teacher
+                          ? Icons.co_present_outlined
+                          : Icons.school_outlined,
+                      color: Colors.white,
+                      size: 24,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          user['name'] as String,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          teacher ? 'Teacher portal' : 'Student portal',
+                          style: const TextStyle(color: Color(0xffe2f4ff)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            destination(Icons.school_outlined, 'Classes', onClasses),
+            destination(
+              Icons.event_note_outlined,
+              'Assessment summary',
+              () => onReport(PortalReport.summary),
+            ),
+            destination(
+              Icons.bar_chart_outlined,
+              'Marks',
+              () => onReport(PortalReport.marks),
+            ),
+            destination(
+              Icons.fact_check_outlined,
+              teacher ? 'Submission reports' : 'My feedback',
+              onFeedback,
+            ),
+            const SizedBox(height: 8),
+            destination(Icons.logout, 'Sign out', onSignOut, signOut: true),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 String submissionTimeLabel(BuildContext context, Object? value) {
