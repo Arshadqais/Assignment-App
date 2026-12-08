@@ -355,7 +355,14 @@ class _StudioState extends State<Studio> {
                   Center(
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
-                        maxWidth: user == null ? 540 : 760,
+                        maxWidth: user == null
+                            ? 540
+                            : teacher &&
+                                  classroom != null &&
+                                  tab == 1 &&
+                                  report == null
+                            ? 1180
+                            : 760,
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
