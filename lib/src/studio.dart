@@ -143,26 +143,90 @@ class _StudioState extends State<Studio> {
     }
   }
 
-  /// Builds a card that opens the selected teacher or student portal.
-  Widget portalTile(String role, IconData icon, String description) => Card(
-    color: role == 'student' ? const Color(0xffe5f1ff) : Colors.white,
-    elevation: 0,
-    shape: RoundedRectangleBorder(
-      side: const BorderSide(color: stroke),
-      borderRadius: BorderRadius.circular(14),
-    ),
-    child: ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-      leading: Icon(icon, color: accent, size: 36),
-      title: Text(
-        role == 'student' ? 'Student portal' : 'Teacher portal',
-        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 19),
+  Widget portalTile(String role, IconData icon, String description) {
+    final student = role == 'student';
+    return Card(
+      margin: EdgeInsets.zero,
+      color: student ? const Color(0xffedf6ff) : Colors.white,
+      elevation: 3,
+      shadowColor: const Color(0x44213954),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        side: const BorderSide(color: stroke),
+        borderRadius: BorderRadius.circular(18),
       ),
-      subtitle: Text(description),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => setState(() => portal = role),
-    ),
-  );
+      child: Semantics(
+        button: true,
+        child: InkWell(
+          onTap: () => setState(() => portal = role),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 212),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xffdceafc),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Icon(icon, color: accent, size: 30),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    student ? 'Student portal' : 'Teacher portal',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 19,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(description, textAlign: TextAlign.center),
+                  const SizedBox(height: 8),
+                  const Icon(Icons.arrow_forward, color: accent, size: 19),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget portalChoices() {
+    final student = portalTile(
+      'student',
+      Icons.person_outline,
+      'View assignments, submit work, and check feedback.',
+    );
+    final teacher = portalTile(
+      'teacher',
+      Icons.groups_outlined,
+      'Create classes and assignments, then review submissions.',
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.maxWidth < 460
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [student, const SizedBox(height: 14), teacher],
+            )
+          : IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: student),
+                  const SizedBox(width: 14),
+                  Expanded(child: teacher),
+                ],
+              ),
+            ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -197,7 +261,9 @@ class _StudioState extends State<Studio> {
             Icons.chat_bubble_outline,
           ];
 
-    return Scaffold(
+    final landing = !restoring && user == null && portal == null;
+    final screen = Scaffold(
+      backgroundColor: landing ? Colors.transparent : null,
       drawer: user == null
           ? null
           : Builder(
@@ -305,16 +371,7 @@ class _StudioState extends State<Studio> {
                                 welcome: true,
                               ),
                               const SizedBox(height: 12),
-                              portalTile(
-                                'student',
-                                Icons.person_outline,
-                                'View assignments, submit your work, and check feedback.',
-                              ),
-                              portalTile(
-                                'teacher',
-                                Icons.groups_outlined,
-                                'Create classes and assignments, then view grading and similarity reports.',
-                              ),
+                              portalChoices(),
                             ] else
                               AuthForm(
                                 key: ValueKey(portal),
@@ -549,6 +606,19 @@ class _StudioState extends State<Studio> {
                 ],
               ),
             ),
+    );
+    if (!landing) return screen;
+
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: canvas,
+        image: DecorationImage(
+          image: AssetImage('assets/images/campus-library.webp'),
+          fit: BoxFit.cover,
+          colorFilter: ColorFilter.mode(Color(0x42e8f3ff), BlendMode.srcOver),
+        ),
+      ),
+      child: screen,
     );
   }
 }
