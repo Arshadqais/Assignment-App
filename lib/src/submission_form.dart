@@ -155,63 +155,44 @@ class _SubmissionFormState extends State<SubmissionForm>
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
   );
 
-  Widget section(String heading, IconData icon, List<Widget> children) => Panel(
-    child: LayoutBuilder(
-      builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 640;
-        final label = Row(
-          children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: const Color(0xffdbedff),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Icon(icon, color: navy, size: 20),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
+  Widget section(String heading, List<Widget> children) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        side: const BorderSide(color: stroke),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ColoredBox(
+            color: navy,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               child: Semantics(
                 header: true,
                 child: Text(
                   heading,
                   style: const TextStyle(
-                    color: navy,
+                    color: Colors.white,
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
             ),
-          ],
-        );
-        return Flex(
-          direction: wide ? Axis.horizontal : Axis.vertical,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(width: wide ? 180 : double.infinity, child: label),
-            const SizedBox(width: 16, height: 12),
-            Flexible(
-              flex: wide ? 1 : 0,
-              child: Container(
-                width: double.infinity,
-                padding: wide ? const EdgeInsets.only(left: 16) : null,
-                decoration: wide
-                    ? const BoxDecoration(
-                        border: Border(left: BorderSide(color: stroke)),
-                      )
-                    : null,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: children,
-                ),
-              ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
             ),
-          ],
-        );
-      },
+          ),
+        ],
+      ),
     ),
   );
 
@@ -224,10 +205,27 @@ class _SubmissionFormState extends State<SubmissionForm>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          title(widget.assignment['title'] as String),
-          Text(
-            '$language · ${assessmentDeadlineLabel(context, widget.assignment)}',
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 16,
+            runSpacing: 6,
+            children: [
+              Text(
+                widget.assignment['title'] as String,
+                style: const TextStyle(
+                  color: navy,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Text(
+                '$language · ${assessmentDeadlineLabel(context, widget.assignment)}',
+                style: const TextStyle(color: muted),
+              ),
+            ],
           ),
+          const SizedBox(height: 8),
           if (closed) const Text('The submission deadline has passed.'),
           Text('Answer pastes recorded: $pasteCount'),
           Text(
@@ -239,12 +237,43 @@ class _SubmissionFormState extends State<SubmissionForm>
               widget.assignment['rubric'],
             ).map((row) => row['clo']).join(' · '),
           ),
-          if (!closed)
-            Padding(
-              padding: const EdgeInsets.only(top: 12, bottom: 16),
-              child: Wrap(
+          const SizedBox(height: 12),
+          section('Instructions', [
+            SelectableText(widget.assignment['prompt'] as String),
+          ]),
+          if (!closed) ...[
+            section(coding ? 'Your code' : 'Your answer', [
+              if (coding) ...[
+                if (multiQuestion)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(
+                      'Use one code file. Start each answer with '
+                      '${language == 'Python' ? '#' : '//'} Solution 1, then '
+                      'use the matching number for each question.',
+                    ),
+                  ),
+                CodeEditor(
+                  language: language,
+                  controller: answer,
+                  editorFocus: answerFocus,
+                ),
+              ] else
+                field(
+                  quiz
+                      ? 'Quiz answers'
+                      : 'Written answer or corrected transcription',
+                  answer,
+                  lines: 9,
+                  focusNode: answerFocus,
+                ),
+              if (language == 'Java')
+                const Text(
+                  'Use a Main class with a public static void main method.',
+                ),
+              Wrap(
                 spacing: 8,
-                alignment: WrapAlignment.start,
+
                 runSpacing: 8,
                 children: [
                   if (coding)
@@ -283,7 +312,18 @@ class _SubmissionFormState extends State<SubmissionForm>
                     ),
                   if (coding)
                     FilledButton.icon(
-                      style: toolStyle,
+                      style: toolStyle.copyWith(
+                        backgroundColor: WidgetStateProperty.resolveWith(
+                          (states) => states.contains(WidgetState.disabled)
+                              ? const Color(0xffedf4fc)
+                              : const Color(0xff007f83),
+                        ),
+                        foregroundColor: WidgetStateProperty.resolveWith(
+                          (states) => states.contains(WidgetState.disabled)
+                              ? const Color(0xff617289)
+                              : Colors.white,
+                        ),
+                      ),
                       onPressed: pending
                           ? null
                           : () => run(() async {
@@ -317,105 +357,46 @@ class _SubmissionFormState extends State<SubmissionForm>
                           },
                     label: const Text('Record revision'),
                   ),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: navy),
-                    icon: const Icon(Icons.send_outlined),
-                    onPressed: pending
-                        ? null
-                        : () => run(() async {
-                            submitting = true;
-                            try {
-                              await api('submit', {
-                                'assignment': widget.assignment['id'],
-                                'answer': answer.text,
-                                'paste_samples': pasteSamples,
-                                'reflection': reflection.text,
-                                'events': events,
-                                'tab_switches': tabSwitches,
-                                'paste_count': pasteCount,
-                              });
-                              web.window.sessionStorage.removeItem(switchKey);
-                              web.window.sessionStorage.removeItem(pasteKey);
-                              if (mounted) await widget.onSaved();
-                            } finally {
-                              submitting = false;
-                            }
-                          }),
-                    label: const Text('Submit and grade'),
-                  ),
                 ],
               ),
-            ),
-          if (!closed) status(),
-          section('Instructions', Icons.description_outlined, [
-            SelectableText(widget.assignment['prompt'] as String),
-          ]),
-          if (!closed) ...[
-            section(
-              coding ? 'Code Editor ($language)' : 'Your answer',
-              coding ? Icons.code : Icons.edit_note,
-              [
-                if (coding) ...[
-                  if (multiQuestion)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Text(
-                        'Use one code file. Start each answer with '
-                        '${language == 'Python' ? '#' : '//'} Solution 1, then '
-                        'use the matching number for each question.',
-                      ),
-                    ),
-                  CodeEditor(
-                    language: language,
-                    controller: answer,
-                    editorFocus: answerFocus,
-                  ),
-                ] else
-                  field(
-                    quiz
-                        ? 'Quiz answers'
-                        : 'Written answer or corrected transcription',
-                    answer,
-                    lines: 9,
-                    focusNode: answerFocus,
-                  ),
-                if (language == 'Java')
-                  const Text(
-                    'Use a Main class with a public static void main method.',
-                  ),
-                if (photo != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: Image.memory(
-                        photo!,
-                        height: 104,
-                        semanticLabel: 'Uploaded assignment photo',
-                      ),
+              if (photo != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.memory(
+                      photo!,
+                      height: 104,
+                      semanticLabel: 'Uploaded assignment photo',
                     ),
                   ),
-                if (diagnostic != null)
-                  Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.only(top: 12),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: codePassed
-                          ? const Color(0xffe3f6ec)
-                          : const Color(0xfffbe8e9),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: SelectableText(
-                      diagnostic!,
-                      style: const TextStyle(fontFamily: codeFont),
-                    ),
+                ),
+              if (diagnostic != null)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: codePassed
+                        ? const Color(0xffe3f6ec)
+                        : const Color(0xfffbe8e9),
+                    borderRadius: BorderRadius.circular(8),
                   ),
-              ],
-            ),
-            section('Reflection', Icons.rate_review_outlined, [
+                  child: SelectableText(
+                    diagnostic!,
+                    style: const TextStyle(fontFamily: codeFont),
+                  ),
+                ),
+            ]),
+            section('Reflection', [
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Briefly explain one decision you made in your answer.',
+                ),
+              ),
               field(
-                'Reflection (required) · Explain one decision',
+                'Type your reflection here (required)',
                 reflection,
                 lines: 3,
               ),
@@ -423,6 +404,39 @@ class _SubmissionFormState extends State<SubmissionForm>
             Text(
               '${events.length} assignment activities recorded',
               style: const TextStyle(color: muted),
+            ),
+            status(),
+            const SizedBox(height: 8),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: navy,
+                minimumSize: const Size.fromHeight(46),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              onPressed: pending
+                  ? null
+                  : () => run(() async {
+                      submitting = true;
+                      try {
+                        await api('submit', {
+                          'assignment': widget.assignment['id'],
+                          'answer': answer.text,
+                          'paste_samples': pasteSamples,
+                          'reflection': reflection.text,
+                          'events': events,
+                          'tab_switches': tabSwitches,
+                          'paste_count': pasteCount,
+                        });
+                        web.window.sessionStorage.removeItem(switchKey);
+                        web.window.sessionStorage.removeItem(pasteKey);
+                        if (mounted) await widget.onSaved();
+                      } finally {
+                        submitting = false;
+                      }
+                    }),
+              child: const Text('Submit and grade'),
             ),
           ],
         ],
