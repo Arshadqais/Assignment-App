@@ -261,9 +261,8 @@ class _StudioState extends State<Studio> {
             Icons.chat_bubble_outline,
           ];
 
-    final landing = !restoring && user == null && portal == null;
     final screen = Scaffold(
-      backgroundColor: landing ? Colors.transparent : null,
+      backgroundColor: Colors.transparent,
       drawer: user == null
           ? null
           : Builder(
@@ -607,7 +606,6 @@ class _StudioState extends State<Studio> {
               ),
             ),
     );
-    if (!landing) return screen;
 
     return DecoratedBox(
       decoration: const BoxDecoration(
