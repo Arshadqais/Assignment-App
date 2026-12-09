@@ -139,10 +139,39 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
             children: [
               SegmentedButton<String>(
                 segments: const [
-                  ButtonSegment(value: 'student', label: Text('Student')),
-                  ButtonSegment(value: 'teacher', label: Text('Teacher')),
+                  ButtonSegment(
+                    value: 'student',
+                    icon: Icon(Icons.school_outlined, size: 20),
+                    label: Text('Student'),
+                  ),
+                  ButtonSegment(
+                    value: 'teacher',
+                    icon: Icon(Icons.groups_outlined, size: 20),
+                    label: Text('Teacher'),
+                  ),
                 ],
                 selected: {widget.role},
+                style: ButtonStyle(
+                  minimumSize: const WidgetStatePropertyAll(Size(0, 52)),
+                  textStyle: const WidgetStatePropertyAll(
+                    TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                  side: const WidgetStatePropertyAll(
+                    BorderSide(color: accent, width: 1.5),
+                  ),
+                  backgroundColor: WidgetStateProperty.resolveWith((states) {
+                    if (states.contains(WidgetState.disabled)) return null;
+                    return states.contains(WidgetState.selected)
+                        ? accent
+                        : const Color(0xffedf5ff);
+                  }),
+                  foregroundColor: WidgetStateProperty.resolveWith((states) {
+                    if (states.contains(WidgetState.disabled)) return null;
+                    return states.contains(WidgetState.selected)
+                        ? Colors.white
+                        : ink;
+                  }),
+                ),
                 onSelectionChanged: pending
                     ? null
                     : (values) {
