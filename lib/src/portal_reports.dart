@@ -207,7 +207,12 @@ class PortalReportView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        title(report == PortalReport.summary ? 'Assessment summary' : 'Marks'),
+        portalHeading(
+          report == PortalReport.summary ? 'Assessment summary' : 'Marks',
+          report == PortalReport.summary
+              ? Icons.summarize_outlined
+              : Icons.bar_chart,
+        ),
         if (report == PortalReport.summary) ...[
           if (assessments.isEmpty)
             const Panel(child: Text('No assignments or quizzes available.')),

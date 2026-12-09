@@ -37,7 +37,10 @@ class ClassDashboard extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        title(teacher ? 'Teacher dashboard' : 'Student dashboard'),
+        portalHeading(
+          teacher ? 'Teacher dashboard' : 'Student dashboard',
+          Icons.dashboard_outlined,
+        ),
         if (teacher && !loading)
           Row(
             children: [
@@ -54,18 +57,14 @@ class ClassDashboard extends StatelessWidget {
               ),
             ],
           ),
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 12,
-          children: [
-            title('My classes'),
-            FilledButton.icon(
-              onPressed: onAdd,
-              icon: const Icon(Icons.add),
-              label: Text(teacher ? 'Create class' : 'Join class'),
-            ),
-          ],
+        portalHeading('My classes', Icons.school_outlined),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton.icon(
+            onPressed: onAdd,
+            icon: const Icon(Icons.add),
+            label: Text(teacher ? 'Create class' : 'Join class'),
+          ),
         ),
         const SizedBox(height: 10),
         if (classes.isEmpty && !loading)

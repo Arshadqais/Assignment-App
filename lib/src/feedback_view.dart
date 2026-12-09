@@ -45,9 +45,7 @@ class _FeedbackViewState extends State<FeedbackView> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          title('My feedback'),
-          const Text('See your automatic grades and feedback.'),
-          const SizedBox(height: 12),
+          portalHeading('My feedback', Icons.rate_review_outlined),
           Wrap(
             spacing: 8,
             children: [

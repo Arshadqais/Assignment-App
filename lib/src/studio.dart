@@ -516,10 +516,11 @@ class _StudioState extends State<Studio> {
                                   ),
                                 )
                               else ...[
-                                title(
+                                portalHeading(
                                   teacher
                                       ? 'Class assignments'
                                       : 'My assignments',
+                                  Icons.assignment_outlined,
                                 ),
                                 if (teacher)
                                   Align(
@@ -573,7 +574,10 @@ class _StudioState extends State<Studio> {
                                   ),
                                 )
                               else ...[
-                                title('Submission reports'),
+                                portalHeading(
+                                  'Submission reports',
+                                  Icons.fact_check_outlined,
+                                ),
                                 if (submissions.isEmpty)
                                   const Panel(
                                     child: Text(
@@ -585,7 +589,10 @@ class _StudioState extends State<Studio> {
                                     (row) =>
                                         row['assignment'] == assignment['id'],
                                   )) ...[
-                                    title(assignment['title'] as String),
+                                    portalHeading(
+                                      assignment['title'] as String,
+                                      Icons.description_outlined,
+                                    ),
                                     for (final row in submissions.reversed)
                                       if (row['assignment'] == assignment['id'])
                                         SubmissionReviewTile(
