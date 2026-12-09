@@ -900,20 +900,30 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == "/api/register":
             if user:
                 raise ValueError("An account already uses this email in this portal.")
-            name = required(data, "name", 15)
+            raw_email = data["email"]
+            if len(raw_email) > 20 or raw_email != raw_email.strip() or not email.endswith(".com"):
+                raise ValueError("Enter an email ending in .com with at most 20 characters.")
+            raw_name = data.get("name")
+            if not isinstance(raw_name, str) or not raw_name or not raw_name[0].isalpha():
+                raise ValueError("Start your name with a letter.")
+            name = required(data, "name", 30)
+            if len(name) < 3:
+                raise ValueError("Use 3 to 30 characters for your name.")
             name_parts = re.split(r"[ '’-]+", name)
-            if sum(char.isalpha() for char in name) < 2 or any(
+            if any(
                 not part or not part[0].isalpha() or any(
                     not char.isalpha() and not unicodedata.category(char).startswith("M")
                     for char in part
                 )
                 for part in name_parts
             ):
-                raise ValueError("Use at least two letters in your name. Spaces, hyphens and apostrophes are allowed between letters.")
-            if not 8 <= len(password) <= 15 or not any(char in string.punctuation for char in password):
-                raise ValueError("Use 8 to 15 characters and include a symbol such as ! or @ in your password.")
+                raise ValueError("Use letters, spaces, hyphens or apostrophes. No numbers.")
             if password[0].isspace():
-                raise ValueError("Start your password with a character other than whitespace.")
+                raise ValueError("Start your password without a space.")
+            if (not 8 <= len(password) <= 15 or not re.search(r"[A-Z]", password)
+                    or not re.search(r"[0-9]", password)
+                    or not any(char in string.punctuation for char in password)):
+                raise ValueError("Use 8 to 15 characters with a capital letter, a number and a symbol.")
             salt = secrets.token_hex(16)
             user = {
                 "id": uuid4().hex, "name": name, "email": email,

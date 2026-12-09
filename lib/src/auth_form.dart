@@ -16,6 +16,61 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
   final email = TextEditingController();
   final password = TextEditingController();
   bool register = false;
+  bool showPassword = false;
+  bool validateAll = false;
+  final edited = <TextEditingController>{};
+
+  String? get nameError {
+    final value = name.text;
+    if (!RegExp(r'^\p{L}', unicode: true).hasMatch(value)) {
+      return 'Start your name with a letter.';
+    }
+    if (!RegExp(
+      r"^\p{L}[\p{L}\p{M}]*(?:[ '’-]\p{L}[\p{L}\p{M}]*)*$",
+      unicode: true,
+    ).hasMatch(value.trimRight())) {
+      return 'Use letters, spaces, hyphens or apostrophes. No numbers.';
+    }
+    if (value.trimRight().runes.length < 3 ||
+        value.trimRight().runes.length > 30) {
+      return 'Use 3–30 characters.';
+    }
+    return null;
+  }
+
+  String? get emailError {
+    final value = email.text;
+    if (!RegExp(
+      r'^[^@\s]+@[^@\s]+\.com$',
+      caseSensitive: false,
+    ).hasMatch(value)) {
+      return 'Enter an email with @ that ends in .com.';
+    }
+    if (value.runes.length > 20) return 'Use at most 20 characters.';
+    return null;
+  }
+
+  String? get passwordError {
+    final value = password.text;
+    if (value.isNotEmpty && value.trimLeft() != value) {
+      return 'Start your password without a space.';
+    }
+    if (value.runes.length < 8 ||
+        value.runes.length > 15 ||
+        !RegExp(r'[A-Z]').hasMatch(value) ||
+        !RegExp(r'[0-9]').hasMatch(value) ||
+        !RegExp(r"""[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]""").hasMatch(value)) {
+      return 'Use 8–15 characters with a capital letter, a number and a symbol.';
+    }
+    return null;
+  }
+
+  void fieldChanged(TextEditingController controller) {
+    if (register) setState(() => edited.add(controller));
+  }
+
+  String? fieldError(TextEditingController controller, String? error) =>
+      register && (validateAll || edited.contains(controller)) ? error : null;
 
   @override
   void dispose() {
@@ -25,15 +80,22 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
     super.dispose();
   }
 
-  Future<void> submit() => run(() async {
-    final response = await api(register ? 'register' : 'login', {
-      'role': widget.role,
-      'email': email.text.trim(),
-      'password': password.text,
-      if (register) 'name': name.text,
+  Future<void> submit() async {
+    if (register &&
+        (nameError != null || emailError != null || passwordError != null)) {
+      setState(() => validateAll = true);
+      return;
+    }
+    await run(() async {
+      final response = await api(register ? 'register' : 'login', {
+        'role': widget.role,
+        'email': register ? email.text : email.text.trim(),
+        'password': password.text,
+        if (register) 'name': name.text,
+      });
+      if (mounted) await widget.onSignedIn(response['user'] as Json);
     });
-    if (mounted) await widget.onSignedIn(response['user'] as Json);
-  });
+  }
 
   @override
   Widget build(BuildContext context) => Column(
@@ -90,6 +152,8 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
                     ? null
                     : (values) => setState(() {
                         register = values.single;
+                        validateAll = false;
+                        showPassword = false;
                         issue = null;
                       }),
               ),
@@ -99,31 +163,54 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
                   controller: name,
                   textCapitalization: TextCapitalization.words,
                   autofillHints: const [AutofillHints.name],
-                  decoration: const InputDecoration(
+                  onChanged: (_) => fieldChanged(name),
+                  decoration: InputDecoration(
+                    errorText: fieldError(name, nameError),
+                    errorMaxLines: 2,
                     labelText: 'Full name',
-                    helperText: '2–15 characters, with at least two letters',
+                    helperText: '3–30 characters. Start with a letter.',
                     helperMaxLines: 2,
                   ),
                 ),
                 const SizedBox(height: 12),
               ],
+              if (register) ...[
+                const Text('Example: example@gmail.com'),
+                const SizedBox(height: 4),
+              ],
               TextField(
                 controller: email,
+                onChanged: (_) => fieldChanged(email),
                 keyboardType: TextInputType.emailAddress,
                 autofillHints: const [AutofillHints.email],
-                decoration: const InputDecoration(labelText: 'Email address'),
+                decoration: InputDecoration(
+                  labelText: 'Email address',
+                  errorText: fieldError(email, emailError),
+                  errorMaxLines: 2,
+                ),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: password,
-                obscureText: true,
+                obscureText: !showPassword,
+                onChanged: (_) => fieldChanged(password),
                 autofillHints: [
                   register ? AutofillHints.newPassword : AutofillHints.password,
                 ],
                 decoration: InputDecoration(
                   labelText: 'Password',
+                  errorText: fieldError(password, passwordError),
+                  errorMaxLines: 3,
+                  suffixIcon: IconButton(
+                    tooltip: showPassword ? 'Hide password' : 'Show password',
+                    icon: Icon(
+                      showPassword ? Icons.visibility_off : Icons.visibility,
+                    ),
+                    onPressed: () =>
+                        setState(() => showPassword = !showPassword),
+                  ),
                   helperText: register
-                      ? '8–15 characters, a symbol such as ! or @, and no leading spaces'
+                      ? '8–15 characters with a capital letter, a number and a symbol'
                       : null,
                   helperMaxLines: 2,
                 ),
