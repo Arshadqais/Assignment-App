@@ -104,7 +104,7 @@ class MarksCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           if (grade['match_percent'] case final num match)
-            Text('Reference and rubric score before deductions: $match%'),
+            Text('Rubric score before deductions: $match%'),
           if (grade['reference_coverage_percent'] case final num coverage)
             Text('Teacher solution term coverage: $coverage%'),
           if (grade['feedback'] case final String feedback) ...[

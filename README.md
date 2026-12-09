@@ -1,10 +1,10 @@
 # Assignment Studio
 
-Assignment Studio is a Flutter web prototype for supervised, course-learning-outcome (CLO) assessment. Teachers publish questions, optional reference solutions and question papers with marks. Students write answers, transcribe an image, or run Python, C++, Java, C#, or Dart. The app automatically grades submissions against the teacher reference and rubric. Teachers view read-only reports with grading findings, activity and peer similarity.
+Assignment Studio is a Flutter web prototype for supervised, course-learning-outcome (CLO) assessment. Teachers publish questions, optional reference solutions and question papers with marks. Students write answers or run Python, C++, Java, C#, or Dart. The app prepares an automatic grading estimate and lets teachers correct criterion marks, add feedback, and release the result.
 
 ## Run locally
 
-Install Flutter 3.38.9 (Dart 3.10) and Python 3.10+. Install Tesseract with English language data if you want image transcription. Install Docker if you want to run submitted code or check compiled languages. Install Poppler (`pdftotext`) for text-based PDF attachments. Scanned pages can be imported as PNG or JPEG with Tesseract.
+Install Flutter 3.38.9 (Dart 3.10) and Python 3.10+. Install Tesseract with English language data if you want image transcription. Install Docker if you want to run submitted code or check compiled languages. Install Poppler (`pdftotext`, `pdfinfo`, and `pdftoppm`) for PDF attachments. Scanned PDFs use Tesseract and support up to 10 pages. Install English Tesseract language data for OCR.
 
 Clone the repository and open a terminal in the checkout.
 
@@ -19,14 +19,14 @@ Build the web app and start the server.
 flutter pub get --enforce-lockfile
 flutter analyze
 flutter build web --no-web-resources-cdn
-python3 server.py
+python3 server.py --port 3000
 ```
 
-Open `http://127.0.0.1:8080` in your browser. On Windows, use `py -3 server.py` if `python3` is unavailable. Rebuild Flutter after UI changes and refresh the browser. Use `python3 server.py --port 3000` to run on port 3000 if 8080 is in use. On Linux, you can also build with Docker.
+Open `http://127.0.0.1:3000` in your browser. On Windows, use `py -3 server.py` if `python3` is unavailable. Rebuild Flutter after UI changes and refresh the browser. Use `python3 server.py --port 3000` to run on port 3000 if 8080 is in use. On Linux, you can also build with Docker.
 
 ```sh
 docker run --rm -v "$PWD:/app" -w /app instrumentisto/flutter:3.38.9 \
-  bash -lc 'flutter pub get --enforce-lockfile && flutter analyze && flutter build web --no-web-resources-cdn'
+  bash -lc 'flutter pub get --enforce-lockfile && flutter analyze && flutter build web --no-web-resources-cdn && chmod -R a+rX build/web'
 ```
 
 ## Run on macOS
@@ -95,36 +95,73 @@ Marks colors follow the final percentage. Scores of 90% and above use dark green
 
 Deadlines are selected and displayed in the browser’s local time zone and stored in UTC. The server closes submissions when the assessment deadline passes. Older assignments with no deadline stay open.
 
-The code editor suggests language-specific completions as you type. In Python, type `p` for `print()` or `f` for `for`, then click a suggestion or press Tab to accept the first one. A close typo such as `pritn` offers **Auto-correct: print()** when it has a single matching correction. Corrections apply when you accept them. Students can use **Paste code** in the code editor. Supported browser paste events in written, quiz, and code answer editors add to the activity count. The submission records a paste excerpt when it can locate the sample uniquely in the final answer. Paste events do not deduct marks.
+The code editor suggests language-specific completions as you type. In Python, type `p` for `print()` or `f` for `for`, then click a suggestion or press Tab to accept the first one. A close typo such as `pritn` offers **Auto-correct: print()** when it has a single matching correction. Corrections apply when you accept them. Supported browser paste events in written, quiz, and code answer editors add to the activity count. The submission records a paste excerpt when it can locate the sample uniquely in the final answer. Paste events do not deduct marks.
 
 ## Review and reports
 
-The teacher review queue highlights submissions with recorded pastes in red. Open a submission for its similarity breakdown, submission timestamp, and time from first opening the assessment to submitting it. This elapsed time includes time spent away from the assessment. Older submissions with no recorded open time show it as unavailable.
+The teacher review queue shows the number of recorded pastes beside each submission. Open a submission for its similarity breakdown, submission timestamp, and time from first opening the assessment to submitting it. This elapsed time includes time spent away from the assessment. Older submissions with no recorded open time show it as unavailable.
 
-Open **Marks** from the student drawer to see the final score, the grade before deductions, coverage of terms in the teacher's solution, and grading feedback for each submission. Click **Feedback** beside the score for points earned per criterion, deductions, and the submitted answer with numbered lines. Red marks errors with a known line, purple marks peer overlap, and amber marks recorded pastes. The feedback also lists missing evidence and matching excerpts. Peer similarity compares submissions for the same assessment and flags overlap for review. It does not deduct points. Peer names are visible only to the teacher.
+Open **Marks** or **My feedback** to see the teacher-approved score, criterion marks, and feedback. Historical results may still show deductions from before the review workflow changed. Teachers can inspect same-assessment peer overlap and the submitted answers in **Submission reports**.
 
 The Flutter frontend has 25 Dart files under `lib/`. `lib/main.dart` starts the app and declares the Dart parts in `lib/src/`. Widget documentation describes what each component renders or manages. Student grade summaries and details live in `marks_card.dart` and `marks_details.dart`. The annotated answer and grading findings are composed by `answer_feedback.dart` and `findings_section.dart`.
 
-## Tab-switch deductions
+## Tab-switch activity
 
-While an assignment is open, the browser counts each time its page becomes hidden, including switching tabs or minimizing the window. The teacher review shows the recorded count. When the app publishes the grade, the server subtracts one mark per recorded switch from the automatic grade, with a minimum final score of zero. The released feedback shows the deduction and final score. The browser reports this activity, so treat it as such when reviewing the work. Counts persist in the same browser tab until submission.
+While an assignment is open, the browser records when its page becomes hidden. Teachers can use the recorded count as context. New releases have no automatic tab-switch deduction. Existing released scores are preserved.
 
 ## Demonstrate the workflow
 
 1. Open **Teacher portal**, create an account, and choose **Create class** on the dashboard. Enter the class name and subject. The signed-in teacher owns the class. Open the class to copy its join code.
 2. Open the class and select **New assignment or quiz**. Choose Written, Quiz (short answer), or a programming language. Type the question paper or attach a file, add an optional reference solution, and set a deadline. Each assessment lives inside the selected class.
 3. Sign out, open **Student portal**, and create a student account. Select **Join class** and enter the teacher's code. Repeat with another class code to join another class using the same account. See all joined classes with their subjects, teachers, and next deadlines on the dashboard. Open a class or switch classes using the **Class** menu.
-4. Open an assignment. For written work, type an answer or upload a PNG or JPEG and correct the transcription. For coding work, enter the source, check it, and run it. Add a reflection and submit.
-5. Sign back in as the teacher. In **Submission reports**, inspect the answer, automatic grade, errors, missing evidence, activity, and closest peer match.
+4. Open an assignment. For written work, type an answer. For coding work, enter the source, check it, and run it. Add an optional reflection and submit. Save the receipt shown after submission.
+5. Sign back in as the teacher. Open **Submission reports**, inspect the answer and automatic estimate, then choose **Review and release**. Enter criterion marks and feedback.
 6. Sign in as the student and open **My feedback** for the selected class to check your submission status, receipt, and released marks.
-7. Submit similar answers from multiple accounts for the same assessment. In the teacher’s **Submission reports**, select a submission and open **Compare submissions** in **Plagiarism review**. The list includes all other students’ submissions for that assignment, sorted by highest overlap. Choose **Compare** to view the two answers question by question. Teal marks the selected pair’s overlap, red marks known error lines, and amber marks recorded pastes.
+7. Submit similar answers from multiple accounts for the same assessment. In the teacher’s **Submission reports**, select a submission and open **Compare submissions** in **Peer similarity review**. The list includes all other students’ submissions for that assignment, sorted by highest overlap. Choose **Compare** to view the two answers question by question. Teal marks the selected pair’s overlap, red marks known error lines, and amber marks recorded pastes.
 
 ## Automatic grading
 
 Set `OPENAI_API_KEY` in the server process to use AI grading. Optionally set `OPENAI_MODEL` to an OpenAI model that supports JSON responses. The API receives the question, reference, rubric, student answer, and any code diagnostic. Keep the key server-side and use fictitious data for the demo.
 
-The grader compares the answer with the reference and evaluates the marked steps in each part. The match percentage is the earned points divided by the possible rubric points, before tab deductions. The app immediately publishes the final score and feedback. The teacher report also lists errors or missing evidence and separate same-assessment peer similarity signals.
+The grader compares the answer against the rubric and reference. AI responses are checked for criterion identifiers, mark bounds, and quoted evidence. The deterministic fallback can flag an empty or copied question and produces a conservative provisional estimate. It has limited wording and negation checks, and teachers should use their judgment for paraphrases, errors, or alternate correct answers. Students see official grades after a teacher releases them. Regrading updates the automatic estimate separately from the released result.
 
-If AI is unavailable, the app labels the result as a fallback and estimates part marks from requirement and reference term coverage. This fallback checks wording and tokens, so paraphrases and alternative implementations may score differently. Previously submitted results keep their original release status.
+This single-machine demo stores accounts, class memberships, assignments, and feedback locally in `.assignment-data/`. New stores use SQLite. To migrate a prior JSON installation, stop the server and run `python3 scripts/migrate_storage.py`. The migration preserves the original JSON, makes a backup, and checks the SQLite copy before switching. Questions, criterion results and feedback revisions are stored in their parent record payloads. Demo records created before classroom accounts stay in that file and are outside the class-scoped portals. Use fictitious data and keep the server on loopback. English OCR accuracy varies with handwriting and photo quality. Code runs in restricted containers. Compiler diagnostics appear in the assignment workspace. Automated unit-test grading, document-level mistake annotations and external plagiarism search remain future work.
 
-This single-machine demo stores accounts, class memberships, assignments, and feedback locally in `.assignment-data/`. Demo records created before classroom accounts stay in that file and are outside the class-scoped portals. Use fictitious data and keep the server on loopback. English OCR accuracy varies with handwriting and photo quality. Code runs in restricted containers. Compiler diagnostics appear in the assignment workspace. Automated unit-test grading, document-level mistake annotations and external plagiarism search remain future work.
+
+## Windows setup
+
+Install Flutter 3.38.9 and Python 3.10 or newer. Put Flutter and any optional Tesseract, Poppler, or Docker executables on PATH. From the repository in PowerShell run:
+
+```powershell
+.\scripts\setup.ps1
+.\scripts\start.ps1
+```
+
+On Linux or macOS, use the [local commands](#run-locally). To check optional tools, run `python3 scripts/check_dependencies.py`. Optional tool installation names vary by OS. Ubuntu provides `tesseract-ocr`, `tesseract-ocr-eng`, and `poppler-utils`. Homebrew provides `tesseract` and `poppler`. Docker Desktop provides Docker on Windows and macOS.
+
+## Attachments and demo data
+
+Teachers can import PDF, DOCX, UTF-8 text, supported source files, PNG, and JPEG. The extracted text remains editable. When text already exists, choose **Replace**, **Append**, or **Cancel**. Removing an attachment leaves edited text in the editor. Original files are stored under `.assignment-data/attachments/` and are downloaded through role-checked routes. Set `ASSIGNMENT_MAX_UPLOAD_MB` in the server process environment to change the default 20 MiB limit. The server reports the active limit at `/api/health`.
+
+With the server running on port 3000, run `python3 scripts/seed_demo.py` (or `py -3 scripts/seed_demo.py` on Windows). The command creates new fictitious accounts and prints credentials, the class code, and a directory with sample answer files. The written and Python assignments are already published in the demo class.
+
+## Presentation walkthrough
+
+1. Start the app and seed the demo data. Sign in as the demo teacher to show the sample class and its assignments.
+2. Open a new question-based assignment. Set the deadline, add CLO criteria, and show how the total updates. Attach a paper or text file and review the extracted text.
+3. Sign in as the demo student. Open the written demo assignment, enter the sample text answer. Refresh the tab to demonstrate draft recovery, then submit and show the receipt.
+4. Sign back in as the teacher. Open the student report, download the original answer, review the provisional estimate, then enter marks and release feedback.
+5. Sign in as the student and open **My feedback** to show the official grade.
+6. If the Python runner image is available, open the coding assignment, enter the sample source, then use **Check Code** and **Run**.
+
+## Tests
+
+```sh
+python3 -m unittest discover -s tests -v
+flutter pub get --enforce-lockfile
+flutter analyze
+flutter test
+flutter build web --no-web-resources-cdn
+```
+
+The OCR regression tests use Pillow and DejaVu Sans to generate fixtures. They skip when fixture or OCR dependencies are unavailable.

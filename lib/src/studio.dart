@@ -91,6 +91,49 @@ class _StudioState extends State<Studio> {
     }
   }
 
+  Future<void> extendDeadline(Json assignment) async {
+    final now = DateTime.now();
+    final current = DateTime.tryParse(
+      assignment['deadline'] as String? ?? '',
+    )?.toLocal();
+    final first = current != null && current.isAfter(now) ? current : now;
+    final day = await showDatePicker(
+      context: context,
+      initialDate: first,
+      firstDate: first,
+      lastDate: DateTime(first.year + 5),
+    );
+    if (day == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(first),
+    );
+    if (time == null || !mounted) return;
+    final deadline = DateTime(
+      day.year,
+      day.month,
+      day.day,
+      time.hour,
+      time.minute,
+    );
+    try {
+      await api('extend-deadline', {
+        'assignment': assignment['id'],
+        'deadline': deadline.toUtc().toIso8601String(),
+      });
+      await refresh();
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Deadline extended.')));
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
   Future<void> refresh({String? selectClass}) async {
     final current = ++request;
     setState(() {
@@ -562,7 +605,7 @@ class _StudioState extends State<Studio> {
                                   studentId: user!['id'] as String,
                                   assignment: assignment,
                                   onSaved: () => done(
-                                    'Graded. Your marks and feedback are ready.',
+                                    'Submitted. Your teacher will review your grade.',
                                     nextTab: 1,
                                   ),
                                 )
@@ -597,21 +640,51 @@ class _StudioState extends State<Studio> {
                                     status: teacher
                                         ? 'Published'
                                         : submissions.any(
-                                            (s) => s['assignment'] == row['id'],
+                                            (s) =>
+                                                s['assignment'] == row['id'] &&
+                                                s['resubmission_allowed'] !=
+                                                    true,
                                           )
                                         ? 'Submitted'
                                         : deadlinePassed(row)
                                         ? 'Closed'
                                         : 'Open',
                                     onTap: teacher
-                                        ? null
+                                        ? () => extendDeadline(row)
                                         : () => openAssessment(row),
+                                    actionLabel: teacher
+                                        ? 'Extend deadline'
+                                        : null,
                                   ),
+                                if (teacher)
+                                  for (final row in assignments.reversed)
+                                    ExpansionTile(
+                                      title: Text(
+                                        "${row['title']} · Submission status",
+                                      ),
+                                      children: [
+                                        ListTile(
+                                          title: const Text('Submitted'),
+                                          subtitle: Text(
+                                            (row['submitted_students'] as List)
+                                                .join(', '),
+                                          ),
+                                        ),
+                                        ListTile(
+                                          title: const Text('Pending'),
+                                          subtitle: Text(
+                                            (row['pending_students'] as List)
+                                                .join(', '),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                               ],
                             if (classroom != null && teacher && tab == 1)
                               PublishForm(
                                 key: ValueKey(classroom),
                                 classroom: classroom!,
+                                teacherId: user!['id'] as String,
                                 onSaved: () =>
                                     done('Assignment published.', nextTab: 0),
                               ),
@@ -620,6 +693,7 @@ class _StudioState extends State<Studio> {
                                 SubmissionReport(
                                   key: ValueKey(submission['id']),
                                   submission: submission,
+                                  onReleased: refresh,
                                   assignment: assignments.firstWhere(
                                     (a) => a['id'] == submission['assignment'],
                                   ),

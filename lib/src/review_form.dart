@@ -14,17 +14,13 @@ class SubmissionReviewTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final pastes = submission['paste_count'] as int? ?? 0;
     return Panel(
-      flagged: pastes > 0,
       child: ListTile(
         contentPadding: EdgeInsets.zero,
-        leading: Icon(
-          pastes > 0 ? Icons.flag_outlined : Icons.assignment_outlined,
-          color: pastes > 0 ? warning : accent,
-        ),
+        leading: const Icon(Icons.assignment_outlined, color: accent),
         title: Text(submission['title'] as String),
         subtitle: Text(
-          "${submission['student']} · ${submission['released'] == null ? 'Legacy submission' : 'Graded'}"
-          "${pastes > 0 ? ' · Code pasted ($pastes)' : ''}",
+          "${submission['student']} · ${submission['released'] == null ? (submission['grading_status'] ?? 'Awaiting review') : 'Released'}"
+          "${pastes > 0 ? ' · Recorded pastes ($pastes)' : ''}",
         ),
         trailing: const Icon(Icons.chevron_right),
         onTap: onTap,
@@ -34,15 +30,114 @@ class SubmissionReviewTile extends StatelessWidget {
 }
 
 /// Shows the teacher a submitted answer, its grading results, and peer comparisons.
-class SubmissionReport extends StatelessWidget {
+class SubmissionReport extends StatefulWidget {
   const SubmissionReport({
     super.key,
     required this.submission,
     required this.assignment,
+    required this.onReleased,
   });
 
   final Json submission;
   final Json assignment;
+  final Future<void> Function() onReleased;
+
+  @override
+  State<SubmissionReport> createState() => _SubmissionReportState();
+}
+
+class _SubmissionReportState extends State<SubmissionReport>
+    with RequestState<SubmissionReport> {
+  Json get submission => widget.submission;
+  Json get assignment => widget.assignment;
+
+  Future<void> reviewGrade() async {
+    final grade = (submission['released'] ?? submission['draft']) as Json;
+    final scores = List<int>.from(grade['scores'] as List);
+    final rubric = rows(assignment['rubric']);
+    final controllers = [
+      for (final score in scores) TextEditingController(text: '$score'),
+    ];
+    final feedback = TextEditingController(
+      text: submission['released'] == null
+          ? ''
+          : grade['feedback'] as String? ?? '',
+    );
+    final form = GlobalKey<FormState>();
+    try {
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Approve and release grade'),
+          content: SizedBox(
+            width: 460,
+            child: Form(
+              key: form,
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    for (final (index, criterion) in rubric.indexed)
+                      TextFormField(
+                        controller: controllers[index],
+                        decoration: InputDecoration(
+                          labelText:
+                              "${criterion['clo']} (0–${criterion['points']})",
+                        ),
+                        keyboardType: TextInputType.number,
+                        validator: (value) {
+                          final score = int.tryParse(value ?? '');
+                          final maximum = criterion['points'] as int;
+                          return score == null || score < 0 || score > maximum
+                              ? 'Enter a score from 0 to $maximum.'
+                              : null;
+                        },
+                      ),
+                    TextFormField(
+                      controller: feedback,
+                      decoration: const InputDecoration(
+                        labelText: 'Teacher feedback',
+                      ),
+                      maxLines: 4,
+                      validator: (value) => (value ?? '').trim().isEmpty
+                          ? 'Enter feedback for the student.'
+                          : null,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (form.currentState!.validate()) Navigator.pop(dialog, true);
+              },
+              child: const Text('Release'),
+            ),
+          ],
+        ),
+      );
+      if (approved != true || !mounted) return;
+      await run(() async {
+        await api('release-grade', {
+          'submission': submission['id'],
+          'scores': [
+            for (final controller in controllers) int.parse(controller.text),
+          ],
+          'feedback': feedback.text,
+        });
+        if (mounted) await widget.onReleased();
+      });
+    } finally {
+      for (final controller in [...controllers, feedback]) {
+        controller.dispose();
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -58,11 +153,90 @@ class SubmissionReport extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           title('Submission report · ${submission['student']}'),
-          Text('Grading method: ${released?['source'] ?? draft['source']}'),
+          Text('Automatic grading method: ${draft['source']}'),
+          for (final (index, criterion) in rows(assignment['rubric']).indexed)
+            if (index < (draft['scores'] as List).length)
+              Text(
+                "Automatic estimate · ${criterion['clo']}: ${draft['scores'][index]} / ${criterion['points']}",
+              ),
+          status(),
+          FilledButton(
+            onPressed: pending ? null : reviewGrade,
+            child: Text(
+              released == null ? 'Review and release' : 'Revise released grade',
+            ),
+          ),
+          TextButton(
+            onPressed: pending
+                ? null
+                : () => run(() async {
+                    await api('regrade', {'submission': submission['id']});
+                    if (mounted) await widget.onReleased();
+                  }),
+            child: const Text('Regrade automatically'),
+          ),
+          if (rows(submission['grading_revisions'] ?? []).isNotEmpty ||
+              rows(submission['automatic_revisions'] ?? []).isNotEmpty)
+            ExpansionTile(
+              title: const Text('Previous grading revisions'),
+              children: [
+                for (final grade in rows(
+                  submission['grading_revisions'] ?? [],
+                ).reversed)
+                  ListTile(
+                    title: Text("Released score: ${grade['final_score']}"),
+                    subtitle: Text(grade['feedback'] as String? ?? ''),
+                  ),
+                for (final grade in rows(
+                  submission['automatic_revisions'] ?? [],
+                ).reversed)
+                  ListTile(
+                    title: Text("Automatic scores: ${grade['scores']}"),
+                    subtitle: Text(grade['feedback'] as String? ?? ''),
+                  ),
+              ],
+            ),
+          TextButton(
+            onPressed: pending || submission['resubmission_allowed'] == true
+                ? null
+                : () => run(() async {
+                    await api('allow-resubmission', {
+                      'submission': submission['id'],
+                    });
+                    if (mounted) await widget.onReleased();
+                  }),
+            child: Text(
+              submission['resubmission_allowed'] == true
+                  ? 'Resubmission allowed'
+                  : 'Allow one resubmission',
+            ),
+          ),
+          if (rows(submission['submission_revisions'] ?? []).isNotEmpty)
+            ExpansionTile(
+              title: const Text('Previous submissions'),
+              children: [
+                for (final previous in rows(
+                  submission['submission_revisions'],
+                ).reversed)
+                  ListTile(
+                    title: Text(submissionTimeLabel(context, previous['time'])),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SelectableText(previous['answer'] as String),
+                        for (final attachment in rows(
+                          previous['attachments'] ?? [],
+                        ))
+                          attachmentControls(attachment),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           if (matchPercent != null)
-            Text('Reference and rubric match: $matchPercent%'),
+            Text('Rubric score: $matchPercent%'),
           if (released == null)
-            const Text('Historical submission · No released grade'),
+            Text(submission['grading_status'] as String? ?? 'Awaiting review'),
           Text(
             'Submitted: ${submissionTimeLabel(context, submission['time'])}',
           ),
@@ -73,7 +247,7 @@ class SubmissionReport extends StatelessWidget {
             title: Text('Recorded tab switches: $tabSwitches'),
             subtitle: Text(
               released?['final_score'] == null
-                  ? '1 mark per switch, limited to the earned marks.'
+                  ? 'Tab switches are recorded for context.'
                   : 'Deduction: ${released!['deduction']} · Final marks: ${released['final_score']}',
             ),
           ),
@@ -85,7 +259,7 @@ class SubmissionReport extends StatelessWidget {
                   : null,
             ),
           const SizedBox(height: 12),
-          title('Plagiarism review'),
+          title('Peer similarity review'),
           PeerComparisonList(submissionId: submission['id'] as String),
           Text(
             peer == null
@@ -113,6 +287,8 @@ class SubmissionReport extends StatelessWidget {
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
           SelectableText(submission['answer'] as String),
+          for (final attachment in rows(submission['attachments'] ?? []))
+            attachmentControls(attachment),
           const SizedBox(height: 10),
           const Text(
             'Student reflection',

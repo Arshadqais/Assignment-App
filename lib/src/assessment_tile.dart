@@ -20,6 +20,7 @@ Widget assignmentTile(
   Json assignment, {
   required String status,
   VoidCallback? onTap,
+  String? actionLabel,
 }) => Panel(
   child: ListTile(
     dense: true,
@@ -35,7 +36,7 @@ Widget assignmentTile(
       style: const TextStyle(fontWeight: FontWeight.w800),
     ),
     subtitle: Text(
-      '${assignment['kind']} · ${assessmentDeadlineLabel(context, assignment)}',
+      '${assignment['kind']} · ${assessmentDeadlineLabel(context, assignment)}${actionLabel == null ? '' : '\n$actionLabel'}',
     ),
     trailing: Row(
       mainAxisSize: MainAxisSize.min,

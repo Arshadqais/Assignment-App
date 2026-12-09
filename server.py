@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -17,6 +18,7 @@ import threading
 import time
 import tempfile
 import unicodedata
+import urllib.parse
 import urllib.request
 from datetime import date, datetime, timezone
 from functools import partial
@@ -27,10 +29,14 @@ from uuid import uuid4
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
+import storage
+
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / ".assignment-data" / "store.json"
 LOCK = threading.Lock()
-MAX_UPLOAD = 5 * 1024 * 1024
+MAX_UPLOAD = int(os.getenv("ASSIGNMENT_MAX_UPLOAD_MB", "20")) * 1024 * 1024
+MAX_UPLOAD_REQUEST = 4 * ((MAX_UPLOAD + 2) // 3) + 4096
+MAX_PDF_OCR_PAGES = 10
 SESSION_SECONDS = 7 * 24 * 60 * 60
 RUN_SLOTS = threading.BoundedSemaphore(2)
 
@@ -40,6 +46,13 @@ def required(data, key, limit=12000, *, preserve=False):
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         raise ValueError(f"Enter a valid {key} (up to {limit} characters).")
     return value if preserve else value.strip()
+
+
+def optional_text(data, key, limit):
+    value = data.get(key, "")
+    if not isinstance(value, str) or len(value) > limit:
+        raise ValueError(f"Enter at most {limit:,} characters for {key}.")
+    return value.strip()
 
 
 def words(text):
@@ -99,6 +112,26 @@ EOF
 """, "dotnet Assignment.dll"),
     "Dart": ("dart:stable", "main.dart", "dart compile kernel main.dart -o main.dill", "dart main.dill"),
 }
+
+
+def docker_available(*arguments):
+    if not shutil.which("docker"):
+        return False
+    try:
+        return subprocess.run(["docker", *arguments], capture_output=True, timeout=3).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def runner_status():
+    ready = docker_available("info")
+    runners = {}
+    for kind, (image, _, _, _) in RUNNERS.items():
+        available = ready and docker_available("image", "inspect", image)
+        setup = ("docker build -t assignment-studio-dotnet:8.0 runners/dotnet"
+                 if kind == "C#" else f"docker pull {image}")
+        runners[kind] = {"available": available, "setup": setup}
+    return ready, runners
 
 
 def run_code(kind, answer, *, check=False):
@@ -196,6 +229,13 @@ def auto_grade(assignment, submission, *, check_syntax=True):
             # A runner may be disabled locally. Grade the submitted source in that case.
             pass
 
+    prompt_words = words(assignment["prompt"])
+    submitted_words = words(answer)
+    if not answer.strip() or (submitted_words and submitted_words == prompt_words):
+        reason = "The answer is empty." if not answer.strip() else "The answer repeats the question."
+        return {"scores": [0 for row in assignment["rubric"]], "feedback": reason,
+                "source": "Submission check", "findings": [], "syntax": syntax}
+
     coverage = reference_coverage(assignment, answer)
     scores = []
     findings = []
@@ -213,33 +253,37 @@ def auto_grade(assignment, submission, *, check_syntax=True):
                 if terms:
                     covered.append(len(terms & answer_terms) / len(terms))
             estimate = sum(covered) / len(covered) if covered else 0
-            scores.append(round(row["points"] * max(estimate, coverage)))
+            scores.append(int(row["points"] * estimate / 2))
             part_feedback.append(f'{row["clo"]}: {estimate:.0%} of requirement terms found on average.')
             continue
         phrases = [phrase.strip() for phrase in row["evidence"].split(",") if words(phrase)]
-        missing = [phrase for phrase in phrases
-                   if f" {' '.join(words(phrase))} " not in answer_words]
-        evidence = (len(phrases) - len(missing)) / len(phrases)
-        scores.append(round(row["points"] * (coverage + evidence) / 2))
+        missing = [
+            phrase for phrase in phrases
+            if f" {' '.join(words(phrase))} " not in answer_words
+            or re.search(r"\b(?:never|not|no) (?:\w+ ){0,2}" + re.escape(" ".join(words(phrase))) + r"\b",
+                         answer_words)
+        ]
+        evidence = (len(phrases) - len(missing)) / len(phrases) if phrases else 0
+        scores.append(int(row["points"] * evidence / 2))
         if missing:
             findings.append({"location": row["clo"],
                              "issue": f'Missing expected evidence: {", ".join(missing)}.'})
 
     feedback = (
         f"The answer covers {coverage:.0%} of the reference terms. "
-        "Marks combine reference term coverage and rubric evidence."
+        "This provisional estimate uses rubric evidence and requires teacher review."
     )
     if findings:
         feedback += "\n" + "\n".join(f'{f["location"]}: {f["issue"]}' for f in findings)
-    grade = {"scores": scores, "feedback": feedback, "source": "Reference and rubric fallback",
+    grade = {"scores": scores, "feedback": feedback, "source": "Provisional rubric estimate",
              "findings": findings, "syntax": syntax}
     if part_feedback:
         grade.update(
-            source="Question paper fallback",
+            source="Provisional question paper estimate",
             feedback=(
-                ("Estimated marks use the higher of step and reference term coverage. "
+                ( "Provisional marks use requirement terms and require teacher review. "
                  f"The answer covers {coverage:.0%} of the reference terms.\n"
-                 if assignment["reference"] else "Estimated marks use term coverage in the written steps.\n")
+                 if assignment["reference"] else "Provisional marks use requirement terms and require teacher review.\n")
                 + "\n".join(part_feedback)
             ),
         )
@@ -289,10 +333,25 @@ def grade_questions(assignment, parts, *, check_syntax=True):
     }
 
 
+def assess_submission(assignment, submission):
+    try:
+        if submission.get("questions"):
+            grade = grade_questions(assignment, submission["questions"])
+        else:
+            grade = auto_grade(assignment, submission)
+        return grade, "Awaiting teacher review"
+    except Exception as error:
+        logging.error("Grading failed (%s)", type(error).__name__)
+        return {
+            "scores": [0 for row in assignment["rubric"]],
+            "source": "Automatic grading failed", "findings": [],
+        }, "Grading failed"
+
+
 def release_grade(grade, assignment, tab_switches, answer):
     base = sum(grade["scores"])
     maximum = sum(row["points"] for row in assignment["rubric"])
-    deduction = min(base, tab_switches)
+    deduction = 0
     coverage = grade.get("reference_coverage_percent")
     if coverage is None and assignment["reference"] and not assignment.get("questions"):
         coverage = round(100 * reference_coverage(assignment, answer), 1)
@@ -306,7 +365,10 @@ def release_grade(grade, assignment, tab_switches, answer):
         "final_score": base - deduction,
         "feedback": grade["feedback"],
         "source": grade["source"],
-        "rubric": [{"clo": row["clo"], "points": row["points"]} for row in assignment["rubric"]],
+        "rubric": [
+            {"clo": row["clo"], "points": row["points"], **({"id": row["id"]} if "id" in row else {})}
+            for row in assignment["rubric"]
+        ],
     }
 
 def shared_excerpt_locations(answer, phrases, coding):
@@ -399,10 +461,14 @@ def paste_locations(answer, samples, count):
 
 
 def agent_review(key, assignment, answer, syntax):
+    rubric = [
+        row | {"id": row.get("id", f"criterion-{index}")}
+        for index, row in enumerate(assignment["rubric"], 1)
+    ]
     context = {
         "question": assignment["prompt"], "reference": assignment["reference"],
         "assignment_type": assignment["kind"],
-        "rubric": assignment["rubric"], "answer": answer,
+        "rubric": rubric, "answer": answer,
         "code_diagnostic": syntax,
     }
     request = urllib.request.Request(
@@ -418,8 +484,10 @@ def agent_review(key, assignment, answer, syntax):
                     "to equivalent correct solutions, including valid alternative algorithms or phrasing. "
                     "For each rubric row, follow the paper steps if supplied and award points proportional to what the answer "
                     "demonstrates. Use compiler diagnostics as evidence when available. "
-                    "Return JSON with scores (integer array in rubric order, bounded by point limits), "
-                    "feedback (explain marks earned and lost for each part in rubric order), and findings (array of at most 12 "
+                    "Return JSON with criteria in rubric order. Each criterion must contain id, maximum, awarded, "
+                    "explanation, missing_concepts and evidence. Use integer marks and string arrays for "
+                    "missing_concepts and evidence. Quote evidence from the answer, never the private reference. "
+                    "Also return feedback and findings (array of at most 12 "
                     "objects with location and issue strings). Cite a line, an exact short excerpt, or the "
                     "missing requirement for each finding. Use an empty array when there are no findings. "
                     "Keep the reference answer confidential. Make no claims about execution or copying."
@@ -430,7 +498,26 @@ def agent_review(key, assignment, answer, syntax):
     )
     with urllib.request.urlopen(request, timeout=25) as response:
         result = json.loads(json.load(response)["choices"][0]["message"]["content"])
-    scores = validate_grade(result, assignment)
+    criteria = result.get("criteria")
+    if not isinstance(criteria, list) or len(criteria) != len(rubric):
+        raise ValueError("Missing grading criteria.")
+    details = []
+    for expected, item in zip(rubric, criteria):
+        if (not isinstance(item, dict) or item.get("id") != expected["id"]
+                or type(item.get("maximum")) is not int or item["maximum"] != expected["points"]):
+            raise ValueError("The grading criterion does not match the rubric.")
+        missing = item.get("missing_concepts")
+        evidence = item.get("evidence")
+        if not all(isinstance(values, list) and len(values) <= 12 and all(
+            isinstance(value, str) and 0 < len(value) <= 500 for value in values
+        ) for values in (missing, evidence)) or any(excerpt not in answer for excerpt in evidence):
+            raise ValueError("Invalid criterion evidence.")
+        details.append({
+            "id": expected["id"], "maximum": expected["points"], "awarded": item.get("awarded"),
+            "explanation": required(item, "explanation", 1000), "missing_concepts": missing,
+            "evidence": evidence, "method": "AI", "review_status": "Awaiting teacher review",
+        })
+    scores = validate_grade({"scores": [row["awarded"] for row in details]}, assignment)
     findings = result.get("findings")
     if not isinstance(findings, list) or len(findings) > 12 or any(
         not isinstance(item, dict) for item in findings
@@ -438,6 +525,7 @@ def agent_review(key, assignment, answer, syntax):
         raise ValueError("Invalid grading findings.")
     return {
         "scores": scores,
+        "criteria": details,
         "feedback": required(result, "feedback", 4000),
         "findings": [
             {"location": required(item, "location", 200), "issue": required(item, "issue", 600)}
@@ -460,9 +548,16 @@ def validate_grade(data, assignment):
 
 
 def read_store():
-    store = json.loads(DATA.read_text()) if DATA.exists() else {}
+    database = storage.database_path(DATA)
+    if database.exists():
+        store = storage.read(database)
+    elif DATA.exists():
+        store = json.loads(DATA.read_text())
+    else:
+        store = {}
     for key in ("assignments", "submissions", "users", "classes", "memberships"):
         store.setdefault(key, [])
+    store.setdefault("attachments", {})
     store.setdefault("sessions", {})
     store.setdefault("attempts", {})
     return store
@@ -563,6 +658,10 @@ def classroom_dashboard(store, user, classes):
 
 
 def save_store(store):
+    database = storage.database_path(DATA)
+    if database.exists() or not DATA.exists():
+        storage.write(database, store)
+        return
     DATA.parent.mkdir(exist_ok=True)
     temporary = DATA.with_suffix(".tmp")
     temporary.write_text(json.dumps(store))
@@ -712,29 +811,34 @@ def paper_rubric(prompt):
     return criteria
 
 
-def read_paper(data):
+def attachment_payload(data):
     name = required(data, "filename", 255)
     try:
         contents = base64.b64decode(data.get("file", ""), validate=True)
     except (binascii.Error, TypeError) as error:
         raise ValueError("The attachment could not be read.") from error
     if not 0 < len(contents) <= MAX_UPLOAD:
-        raise ValueError("Choose an attachment up to 5 MB.")
+        raise ValueError("Choose a nonempty attachment within the configured size limit.")
+    return name, contents
+
+
+def read_paper(data, payload=None):
+    name, contents = payload if payload is not None else attachment_payload(data)
     suffix = Path(name).suffix.lower()
     try:
         if suffix == ".pdf":
-            with tempfile.TemporaryDirectory() as folder:
-                path = Path(folder) / "paper.txt"
-                subprocess.run(["pdftotext", "-layout", "-", str(path)], input=contents,
-                               capture_output=True, timeout=15, check=True)
-                with path.open(encoding="utf-8") as extracted:
-                    text = extracted.read(MAX_PAPER_TEXT + 1)
+            if not contents.startswith(b"%PDF-"):
+                raise ValueError("The file does not contain a valid PDF header.")
+            text = extract_pdf(contents)
         elif suffix == ".docx":
             with ZipFile(io.BytesIO(contents)) as document:
                 entry = document.getinfo("word/document.xml")
                 if entry.file_size > MAX_UPLOAD:
                     raise ValueError("The Word document is too large to process.")
-                xml = ElementTree.fromstring(document.read(entry))
+                markup = document.read(entry)
+                if b"<!DOCTYPE" in markup.upper() or b"<!ENTITY" in markup.upper():
+                    raise ValueError("The Word document contains an unsupported XML declaration.")
+                xml = ElementTree.fromstring(markup)
             namespace = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
             text_elements = {namespace + "br": "\n", namespace + "tab": "\t"}
             text = "\n".join(
@@ -743,13 +847,18 @@ def read_paper(data):
                 for paragraph in xml.iter(namespace + "p")
             )
         elif suffix in (".png", ".jpg", ".jpeg"):
-            text = ocr({"image": data["file"]})["text"]
+            magic = b"\x89PNG\r\n\x1a\n" if suffix == ".png" else b"\xff\xd8\xff"
+            if not contents.startswith(magic):
+                raise ValueError("The image format does not match the filename.")
+            text = extract_image(contents)
         elif suffix in (".txt", ".md", ".py", ".cpp", ".java", ".cs", ".dart"):
             text = contents.decode("utf-8-sig")
+            if any(ord(char) < 32 and char not in "\t\r\n" for char in text):
+                raise ValueError("The file contains binary data. Choose a UTF-8 text or source file.")
         else:
             raise ValueError("Choose a PDF, Word document, image, UTF-8 text, or code file.")
     except FileNotFoundError as error:
-        raise ValueError("PDF import needs pdftotext on the server. You can paste the paper instead.") from error
+        raise ValueError("PDF import needs Poppler on the server. You can paste the text instead.") from error
     except (subprocess.SubprocessError, BadZipFile, KeyError, ElementTree.ParseError,
             UnicodeError, RuntimeError) as error:
         raise ValueError("Could not extract text from that attachment.") from error
@@ -794,13 +903,37 @@ def assessment_questions(data, kind):
             if not isinstance(question, dict):
                 raise ValueError("Enter a prompt and marks for each question.")
             prompt = required(question, "prompt", MAX_PAPER_TEXT)
-            points = question.get("points")
-            if type(points) is not int or not 1 <= points <= 1000:
-                raise ValueError("Enter between 1 and 1000 marks for each question.")
+            rubric = question.get("rubric")
+            if rubric is None:
+                points = question.get("points")
+                if type(points) is not int or not 1 <= points <= 1000:
+                    raise ValueError("Enter between 1 and 1000 marks for each question.")
+                criteria = [{"clo": "Whole question", "points": points, "steps": prompt}]
+            else:
+                if not isinstance(rubric, list) or not 1 <= len(rubric) <= 12:
+                    raise ValueError("Add between 1 and 12 CLO criteria per question.")
+                criteria = []
+                for row in rubric:
+                    if not isinstance(row, dict):
+                        raise ValueError("Enter valid CLO criteria.")
+                    points = row.get("points")
+                    if type(points) is not int or not 1 <= points <= 100:
+                        raise ValueError("Each CLO criterion needs 1 to 100 marks.")
+                    evidence = required(row, "evidence", 500)
+                    if not words(evidence):
+                        raise ValueError("Enter at least one evidence phrase per CLO.")
+                    criteria.append({
+                        "id": uuid4().hex, "clo": required(row, "clo", 120),
+                        "description": required(row, "description", 1000), "evidence": evidence,
+                        "reference": paper_reference(row), "points": points,
+                    })
+                if sum(row["points"] for row in criteria) > 1000:
+                    raise ValueError("Question marks cannot exceed 1000.")
             blocks.append({
+                "id": uuid4().hex,
                 "prompt": prompt,
                 "reference": paper_reference(question).rstrip(),
-                "rubric": [{"clo": "Whole question", "points": points, "steps": prompt}],
+                "rubric": criteria,
             })
         return combined_assessment(blocks) | {"question_blocks": True}
     if questions is None:
@@ -839,9 +972,52 @@ def student_assignment(assignment):
             for question in assignment.get("questions", [])
         ],
         "question_blocks": assignment.get("question_blocks", False),
+        "description": assignment.get("description", ""),
+        "instructions": assignment.get("instructions", ""),
         "deadline": assignment.get("deadline"),
         "published_at": assignment.get("published_at"),
     }
+
+
+def extract_pdf(contents):
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        source = root / "document.pdf"
+        source.write_bytes(contents)
+        output = root / "document.txt"
+        subprocess.run(["pdftotext", "-layout", str(source), str(output)],
+                       capture_output=True, timeout=15, check=True)
+        with output.open(encoding="utf-8") as extracted:
+            text = extracted.read(MAX_PAPER_TEXT + 1)
+        if text.strip():
+            return text
+
+        info = subprocess.run(["pdfinfo", str(source)], capture_output=True,
+                              text=True, timeout=10, check=True)
+        pages = re.search(r"^Pages:\s+(\d+)\s*$", info.stdout, re.MULTILINE)
+        if not pages or not 1 <= int(pages.group(1)) <= MAX_PDF_OCR_PAGES:
+            raise ValueError(f"Scanned PDF import supports up to {MAX_PDF_OCR_PAGES} pages.")
+        subprocess.run(["pdftoppm", "-gray", "-scale-to", "2200", "-png",
+                        str(source), str(root / "page")],
+                       capture_output=True, timeout=25, check=True)
+        images = sorted(root.glob("page-*.png"), key=lambda path: int(path.stem.split("-")[-1]))
+        return "\n\n".join(extract_image(image.read_bytes(), allow_blank=True) for image in images)
+
+
+def extract_image(contents, *, allow_blank=False):
+    try:
+        result = subprocess.run(
+            ["tesseract", "stdin", "stdout", "-l", "eng"],
+            input=contents, capture_output=True, timeout=12, check=True,
+        )
+    except FileNotFoundError as error:
+        raise ValueError("OCR requires Tesseract on the server. Type the transcription to continue.") from error
+    except subprocess.SubprocessError as error:
+        raise ValueError("OCR could not read this image. Try a clearer photo.") from error
+    text = result.stdout.decode(errors="replace").strip()
+    if not text and not allow_blank:
+        raise ValueError("No readable text was found in the image.")
+    return text
 
 
 def ocr(data):
@@ -850,17 +1026,31 @@ def ocr(data):
     except (binascii.Error, TypeError) as error:
         raise ValueError("Upload a valid PNG or JPEG.") from error
     if not 0 < len(contents) <= MAX_UPLOAD or not contents.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
-        raise ValueError("Upload a PNG or JPEG up to 5 MB.")
-    try:
-        result = subprocess.run(
-            ["tesseract", "stdin", "stdout", "-l", "eng"],
-            input=contents, capture_output=True, timeout=15, check=True,
-        )
-    except FileNotFoundError as error:
-        raise ValueError("OCR requires Tesseract on the server. Type the transcription to continue.") from error
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-        raise ValueError("OCR could not read this image. Try a clearer photo.") from error
-    return {"text": result.stdout.decode(errors="replace").strip()}
+        raise ValueError("Upload a PNG or JPEG within the configured size limit.")
+    return {"text": extract_image(contents)}
+
+
+def attachment_path(identifier):
+    if not re.fullmatch(r"[0-9a-f]{32}", identifier):
+        raise ValueError("Invalid attachment identifier.")
+    return DATA.parent / "attachments" / identifier
+
+
+def bind_attachments(store, user, identifiers, *, assignment, submission=None):
+    if not isinstance(identifiers, list) or len(identifiers) > 12 or any(
+        not isinstance(identifier, str) for identifier in identifiers
+    ) or len(set(identifiers)) != len(identifiers):
+        raise ValueError("Invalid attachment list.")
+    attachments = [store["attachments"].get(identifier) for identifier in identifiers]
+    for attachment in attachments:
+        if (not attachment or attachment["owner"] != user["id"]
+                or attachment.get("submission") or attachment.get("published")
+                or (submission and attachment.get("assignment") != assignment)):
+            raise PermissionError("You cannot attach one of these files.")
+    for attachment in attachments:
+        attachment.update(assignment=assignment, submission=submission, published=True)
+    return [{"id": row["id"], "filename": row["filename"], "size": row["size"],
+             "type": row["type"]} for row in attachments]
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -876,6 +1066,58 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Set-Cookie", self.session_cookie)
         self.end_headers()
         self.wfile.write(content)
+
+    def import_attachment(self, data, user, assignment=None):
+        payload = attachment_payload(data)
+        text = read_paper(data, payload)
+        if assignment and len(text) > MAX_QUESTION_SOURCE:
+            raise ValueError(f"An answer can contain up to {MAX_QUESTION_SOURCE:,} characters.")
+        if data.get("save") is not True:
+            return {"text": text}
+        name, contents = payload
+        name = name.replace("\\", "/").rsplit("/", 1)[-1]
+        identifier = uuid4().hex
+        path = attachment_path(identifier)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(contents)
+        item = {"id": identifier, "filename": name, "size": len(contents),
+                "type": Path(name).suffix.lower(), "owner": user["id"],
+                "assignment": assignment, "published": False}
+        try:
+            with LOCK:
+                store = read_store()
+                store["attachments"][identifier] = item
+                save_store(store)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
+        return {"text": text, "attachment": {"id": identifier, "filename": name}}
+
+    def download_attachment(self, store, user, identifier):
+        item = store["attachments"].get(identifier)
+        allowed = item and item["owner"] == user["id"]
+        if item and item.get("submission") and user["role"] == "teacher":
+            rooms = {row["id"] for row in available_classes(store, user)}
+            allowed = allowed or any(row["id"] == item["assignment"] and row["class_id"] in rooms
+                                     for row in store["assignments"])
+        if not allowed:
+            self.reply({"error": "Attachment could not be found."}, 404)
+            return
+        try:
+            source = attachment_path(identifier).open("rb")
+        except FileNotFoundError:
+            self.reply({"error": "Attachment could not be found."}, 404)
+            return
+        with source:
+            filename = urllib.parse.quote(item["filename"], safe="")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{filename}")
+            self.send_header("Content-Length", str(item["size"]))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            shutil.copyfileobj(source, self.wfile)
 
     def session_key(self):
         cookies = SimpleCookie(self.headers.get("Cookie", ""))
@@ -901,8 +1143,10 @@ class Handler(SimpleHTTPRequestHandler):
             if user:
                 raise ValueError("An account already uses this email in this portal.")
             raw_email = data["email"]
+            if raw_email != raw_email.lstrip():
+                raise ValueError("Start your email without a space.")
             if len(raw_email) > 20 or raw_email != raw_email.strip() or not email.endswith(".com"):
-                raise ValueError("Enter an email ending in .com with at most 20 characters.")
+                raise ValueError("Enter an email with @ that ends in .com and has at most 20 characters.")
             raw_name = data.get("name")
             if not isinstance(raw_name, str) or not raw_name or not raw_name[0].isalpha():
                 raise ValueError("Start your name with a letter.")
@@ -920,10 +1164,10 @@ class Handler(SimpleHTTPRequestHandler):
                 raise ValueError("Use letters, spaces, hyphens or apostrophes. No numbers.")
             if password[0].isspace():
                 raise ValueError("Start your password without a space.")
-            if (not 8 <= len(password) <= 15 or not re.search(r"[A-Z]", password)
+            if (not 8 <= len(password) <= 128 or not re.search(r"[A-Z]", password)
                     or not re.search(r"[0-9]", password)
                     or not any(char in string.punctuation for char in password)):
-                raise ValueError("Use 8 to 15 characters with a capital letter, a number and a symbol.")
+                raise ValueError("Use 8 to 128 characters with a capital letter, a number and a symbol.")
             salt = secrets.token_hex(16)
             user = {
                 "id": uuid4().hex, "name": name, "email": email,
@@ -946,6 +1190,29 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if not self.path.startswith("/api/"):
             return super().do_GET()
+        try:
+            self.get_api()
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as error:
+            logging.error("GET API failed (%s)", type(error).__name__)
+            self.reply({"error": "The server could not complete the request."}, 500)
+
+    def get_api(self):
+        if self.path == "/api/health":
+            self.reply({"ok": True, "max_upload_bytes": MAX_UPLOAD})
+            return
+        if self.path == "/api/dependencies":
+            docker_ready, runners = runner_status()
+            self.reply({
+                "tesseract": bool(shutil.which("tesseract")),
+                "poppler": all(shutil.which(tool) for tool in ("pdftotext", "pdfinfo", "pdftoppm")),
+                "docker": docker_ready,
+                "runners": runners,
+                "storage": "sqlite" if storage.database_path(DATA).exists() or not DATA.exists() else "json",
+                "ai_configured": bool(os.getenv("OPENAI_API_KEY")),
+            })
+            return
         with LOCK:
             store = read_store()
         user = self.current_user(store)
@@ -954,6 +1221,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if not user:
             self.reply({"error": "Please sign in."}, 401)
+            return
+        if self.path.startswith("/api/attachments/"):
+            self.download_attachment(store, user, self.path.removeprefix("/api/attachments/"))
             return
         if self.path.startswith("/api/mark-details/"):
             self.mark_details(store, user, self.path.removeprefix("/api/mark-details/"))
@@ -970,6 +1240,20 @@ class Handler(SimpleHTTPRequestHandler):
         assignment_ids = {a["id"] for a in assignments}
         submissions = [s for s in store["submissions"] if s["assignment"] in assignment_ids]
         if user["role"] == "teacher":
+            student_names = {row["id"]: row["name"] for row in store["users"] if row["role"] == "student"}
+            enrolled = {}
+            for membership in store["memberships"]:
+                if membership["class_id"] in class_ids and membership["student"] in student_names:
+                    enrolled.setdefault(membership["class_id"], set()).add(membership["student"])
+            submitted = {}
+            for submission in submissions:
+                submitted.setdefault(submission["assignment"], set()).add(submission.get("student_id"))
+            assignments = [assignment | {
+                "submitted_students": sorted(student_names[student] for student in
+                    (enrolled.get(assignment["class_id"], set()) & submitted.get(assignment["id"], set()))),
+                "pending_students": sorted(student_names[student] for student in
+                    (enrolled.get(assignment["class_id"], set()) - submitted.get(assignment["id"], set()))),
+            } for assignment in assignments]
             assignment_kinds = {a["id"]: a["kind"] for a in assignments}
             submissions_by_assignment = {}
             for submission in submissions:
@@ -982,7 +1266,7 @@ class Handler(SimpleHTTPRequestHandler):
         else:
             assignments = [student_assignment(a) for a in assignments]
             submissions = [{key: s.get(key) for key in
-                            ("id", "assignment", "title", "time", "released", "elapsed_seconds")}
+                            ("id", "assignment", "title", "time", "released", "elapsed_seconds", "grading_status", "resubmission_allowed")}
                            for s in submissions if s.get("student_id") == user["id"]]
         classes, student_count = classroom_dashboard(store, user, classes)
         result = {"classes": classes, "assignments": assignments, "submissions": submissions}
@@ -1044,15 +1328,25 @@ class Handler(SimpleHTTPRequestHandler):
             self.reply({"error": "Marks details could not be found."}, 404)
             return
         def visible_overlap(index=None):
+            if not teacher:
+                return None
             peer = peer_overlap(submission, store["submissions"],
                                 coding=assignment["kind"] in RUNNERS, question_index=index)
-            if peer and not teacher:
-                peer.pop("student", None)
-                peer.pop("phrases", None)
             return peer
 
+
+        if not teacher:
+            self.reply({
+                "answer": submission["answer"], "kind": assignment["kind"], "findings": [],
+                "paste_count": submission.get("paste_count", 0),
+                "questions": [
+                    {"answer": part["answer"], "kind": assignment["kind"], "findings": []}
+                    for part in submission.get("questions", [])
+                ],
+            })
+            return
         grade = submission["draft"]
-        if submission.get("questions"):
+        if submission.get("questions") and grade.get("questions"):
             self.reply({
                 "paste_count": submission.get("paste_count", 0),
                 "questions": [
@@ -1086,16 +1380,29 @@ class Handler(SimpleHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json":
                 raise ValueError("Expected an application/json request.")
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= 7 * 1024 * 1024:
-                raise ValueError("Request is empty or too large.")
+            if size > MAX_UPLOAD_REQUEST:
+                self.close_connection = True
+                self.reply({"error": "The upload exceeds the configured size limit."}, 413)
+                return
+            if size <= 0:
+                raise ValueError("Request is empty.")
+            self.connection.settimeout(30)
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
                 raise ValueError("Expected a JSON object.")
             self.reply(self.handle_post(data))
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except TimeoutError:
+            self.close_connection = True
+            self.reply({"error": "The request timed out."}, 408)
         except PermissionError as error:
             self.reply({"error": str(error)}, 403)
         except (ValueError, TypeError) as error:
             self.reply({"error": str(error)}, 400)
+        except Exception as error:
+            logging.error("POST API failed (%s)", type(error).__name__)
+            self.reply({"error": "The server could not complete the request."}, 500)
 
     def handle_post(self, data):
         with LOCK:
@@ -1115,10 +1422,18 @@ class Handler(SimpleHTTPRequestHandler):
                 raise PermissionError("This action requires a student account.")
             assignment = student_assessment(store, user, data.get("assignment"))
             require_open(assignment, datetime.now(timezone.utc))
-            text = read_paper(data)
-            if len(text) > MAX_QUESTION_SOURCE:
-                raise ValueError(f"An answer can contain up to {MAX_QUESTION_SOURCE:,} characters.")
-            return {"text": text}
+            return self.import_attachment(data, user, assignment["id"])
+        if self.path == "/api/remove-attachment":
+            identifier = required(data, "id", 32)
+            with LOCK:
+                store = read_store()
+                item = store["attachments"].get(identifier)
+                if not item or item["owner"] != user["id"] or item["published"]:
+                    raise PermissionError("You cannot remove this attachment.")
+                del store["attachments"][identifier]
+                save_store(store)
+            attachment_path(identifier).unlink(missing_ok=True)
+            return {"ok": True}
         if self.path in ("/api/ocr", "/api/run", "/api/check", "/api/submit", "/api/join-class", "/api/start-assessment"):
             if user["role"] != "student":
                 raise PermissionError("This action requires a student account.")
@@ -1155,8 +1470,10 @@ class Handler(SimpleHTTPRequestHandler):
 
         if user["role"] != "teacher":
             raise PermissionError("This action requires a teacher account.")
+        if self.path == "/api/regrade":
+            return self.regrade(data, user)
         if self.path == "/api/paper-text":
-            return {"text": read_paper(data)}
+            return self.import_attachment(data, user)
         if self.path == "/api/paper-marks":
             assessment = assessment_questions(data | {"marking": "paper"}, data.get("kind", "Written"))
             criteria = assessment["rubric"]
@@ -1189,6 +1506,44 @@ class Handler(SimpleHTTPRequestHandler):
                 store["classes"].append(classroom)
                 save_store(store)
                 return {"id": classroom["id"]}
+            if self.path == "/api/extend-deadline":
+                identifier = required(data, "assignment", 64)
+                assignment = next((row for row in store["assignments"]
+                                   if row["id"] == identifier and row.get("class_id") in class_ids), None)
+                if not assignment:
+                    raise PermissionError("Select an assignment from a class you teach.")
+                deadline = assessment_deadline(data)
+                current = assignment.get("deadline")
+                if current and datetime.fromisoformat(deadline) <= datetime.fromisoformat(current):
+                    raise ValueError("Choose a date and time after the current deadline.")
+                assignment["deadline"] = deadline
+                save_store(store)
+                return {"ok": True}
+            if self.path in ("/api/release-grade", "/api/allow-resubmission"):
+                receipt = required(data, "submission", 64)
+                submission = next((row for row in store["submissions"] if row["id"] == receipt), None)
+                assignment = next((row for row in store["assignments"]
+                                   if submission and row["id"] == submission["assignment"]), None)
+                if not assignment or assignment.get("class_id") not in class_ids:
+                    raise PermissionError("Select a submission from a class you teach.")
+                if self.path == "/api/allow-resubmission":
+                    if submission.get("grading_status") == "Grading":
+                        raise ValueError("Wait for the current grade before reopening the submission.")
+                    submission["resubmission_allowed"] = True
+                    save_store(store)
+                    return {"ok": True}
+                scores = validate_grade(data, assignment)
+                feedback = required(data, "feedback", 4000)
+                released = release_grade(submission["draft"] | {
+                    "scores": scores, "feedback": feedback, "source": "Teacher approved",
+                }, assignment, submission.get("tab_switches", 0), submission["answer"])
+                if submission.get("released") != released:
+                    if submission.get("released"):
+                        submission.setdefault("grading_revisions", []).append(submission["released"])
+                    submission["released"] = released
+                    submission["grading_status"] = "Released"
+                    save_store(store)
+                return {"ok": True}
             if self.path == "/api/publish":
                 class_id = required(data, "class_id", 64)
                 if class_id not in class_ids:
@@ -1197,23 +1552,54 @@ class Handler(SimpleHTTPRequestHandler):
                 if kind not in ("Written", "Quiz", *RUNNERS):
                     raise ValueError("Choose an assignment type.")
                 fields = assessment_questions(data, kind)
-                store["assignments"].append({
+                assignment = {
                     "id": uuid4().hex, "kind": kind, "class_id": class_id, **fields,
                     "title": required(data, "title", 120),
+                    "description": optional_text(data, "description", 2000),
+                    "instructions": optional_text(data, "instructions", 4000),
                     "deadline": assessment_deadline(data),
                     "published_at": datetime.now(timezone.utc).isoformat(),
-                })
+                }
+                assignment["attachments"] = bind_attachments(
+                    store, user, data.get("attachments", []), assignment=assignment["id"],
+                )
+                store["assignments"].append(assignment)
             else:
                 raise ValueError("Unknown API route.")
             save_store(store)
         return {"ok": True}
+
+    def regrade(self, data, user):
+        with LOCK:
+            store = read_store()
+            receipt = required(data, "submission", 64)
+            submission = next((row for row in store["submissions"] if row["id"] == receipt), None)
+            room_ids = {row["id"] for row in available_classes(store, user)}
+            assignment = next((row for row in store["assignments"]
+                               if submission and row["id"] == submission["assignment"]
+                               and row.get("class_id") in room_ids), None)
+            if not assignment:
+                raise PermissionError("Select a submission from a class you teach.")
+        grade, status = assess_submission(assignment, submission)
+        with LOCK:
+            store = read_store()
+            saved = next((row for row in store["submissions"] if row["id"] == receipt), None)
+            if not saved:
+                raise ValueError("A newer submission is available. Refresh the report.")
+            if grade != saved["draft"]:
+                saved.setdefault("automatic_revisions", []).append(saved["draft"])
+            saved["draft"] = grade
+            if not saved.get("released"):
+                saved["grading_status"] = status
+            save_store(store)
+        return {"ok": True}
+
 
     def submit(self, data, user):
         with LOCK:
             store = read_store()
         assignment = student_assessment(store, user, data.get("assignment"))
         submitted_at = datetime.now(timezone.utc)
-        require_open(assignment, submitted_at)
         key = attempt_key(user, assignment)
         started_at = store["attempts"].get(key)
         elapsed = (max(0, int((submitted_at - datetime.fromisoformat(started_at)).total_seconds()))
@@ -1264,27 +1650,59 @@ class Handler(SimpleHTTPRequestHandler):
         else:
             answer = required(data, "answer", preserve=True)
             locations = paste_locations(answer, data.get("paste_samples", []), paste_count)
+        reflection = data.get("reflection", "")
+        if not isinstance(reflection, str) or len(reflection) > 2000:
+            raise ValueError("Reflection can contain up to 2,000 characters.")
         submission = {
             "id": uuid4().hex, "assignment": assignment["id"], "title": assignment["title"],
             "student": user["name"], "student_id": user["id"], "answer": answer,
-            "reflection": required(data, "reflection", 2000), "events": events,
+            "reflection": reflection.strip(), "events": events,
             "tab_switches": tab_switches, "paste_count": paste_count, "paste_locations": locations,
             "time": submitted_at.isoformat(), "released": None, "elapsed_seconds": elapsed,
         }
         if parts:
             submission["questions"] = parts
-            grade = grade_questions(
-                assignment, parts, check_syntax=assignment.get("question_blocks", False) or "answer" not in data,
-            )
-        else:
-            grade = auto_grade(assignment, submission)
-        submission["draft"] = grade
-        submission["released"] = release_grade(grade, assignment, tab_switches, answer)
+        submission["draft"] = {"scores": [0 for row in assignment["rubric"]],
+                               "source": "Grading pending", "findings": []}
+        submission["grading_status"] = "Grading"
         with LOCK:
             store = read_store()
-            store["submissions"].append(submission)
+            previous = next((row for row in store["submissions"]
+                             if row["assignment"] == assignment["id"]
+                             and row.get("student_id") == user["id"]), None)
+            if previous:
+                same_attachments = data.get("attachments", []) == [
+                    file["id"] for file in previous.get("attachments", [])
+                ]
+                if (same_attachments and previous["answer"] == answer
+                        and previous.get("reflection", "") == reflection.strip()):
+                    return {"receipt": previous["id"]}
+                if not previous.get("resubmission_allowed"):
+                    raise ValueError("You already submitted this assignment.")
+            current = student_assessment(store, user, assignment["id"])
+            require_open(current, datetime.now(timezone.utc))
+            submission["attachments"] = bind_attachments(
+                store, user, data.get("attachments", []),
+                assignment=assignment["id"], submission=submission["id"],
+            )
+            if previous:
+                history = previous.get("submission_revisions", [])
+                submission["submission_revisions"] = [*history, {
+                    key: value for key, value in previous.items() if key != "submission_revisions"
+                }]
+                store["submissions"][store["submissions"].index(previous)] = submission
+            else:
+                store["submissions"].append(submission)
             if started_at and store["attempts"].get(key) == started_at:
                 store["attempts"].pop(key)
+            save_store(store)
+        grade, status = assess_submission(assignment, submission)
+        with LOCK:
+            store = read_store()
+            saved = next(row for row in store["submissions"] if row["id"] == submission["id"])
+            saved["draft"] = grade
+            if not saved.get("released"):
+                saved["grading_status"] = status
             save_store(store)
         return {"receipt": submission["id"]}
 

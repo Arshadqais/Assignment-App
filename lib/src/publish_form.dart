@@ -5,34 +5,62 @@ class PublishForm extends StatefulWidget {
   const PublishForm({
     super.key,
     required this.classroom,
+    required this.teacherId,
     required this.onSaved,
   });
   final String classroom;
+  final String teacherId;
   final Future<void> Function() onSaved;
   @override
   State<PublishForm> createState() => _PublishFormState();
 }
 
-class _QuestionDraft {
-  final prompt = TextEditingController();
+class _CriterionDraft {
+  final clo = TextEditingController();
+  final description = TextEditingController();
+  final evidence = TextEditingController();
   final reference = TextEditingController();
   final marks = TextEditingController();
-  final referenceFocus = FocusNode();
-  String? promptFile;
-  String? referenceFile;
 
-  int? get points => int.tryParse(marks.text.trim());
+  int? get points => int.tryParse(marks.text);
 
   Json get payload => {
-    'prompt': prompt.text,
+    'clo': clo.text,
+    'description': description.text,
+    'evidence': evidence.text,
     'reference': reference.text,
     'points': points,
   };
 
   void dispose() {
+    for (final controller in [clo, description, evidence, reference, marks]) {
+      controller.dispose();
+    }
+  }
+}
+
+class _QuestionDraft {
+  final prompt = TextEditingController();
+  final reference = TextEditingController();
+  final criteria = [_CriterionDraft()];
+  final referenceFocus = FocusNode();
+  Json? promptFile;
+  Json? referenceFile;
+
+  int get points => criteria.fold(0, (total, row) => total + (row.points ?? 0));
+
+  Json get payload => {
+    'prompt': prompt.text,
+    'reference': reference.text,
+    'rubric': [for (final row in criteria) row.payload],
+  };
+
+  void dispose() {
     prompt.dispose();
     reference.dispose();
-    marks.dispose();
+    for (final criterion in criteria) {
+      criterion.dispose();
+    }
     referenceFocus.dispose();
   }
 }
@@ -41,21 +69,127 @@ class _QuestionDraft {
 class _PublishFormState extends State<PublishForm>
     with RequestState<PublishForm> {
   final name = TextEditingController();
+  final description = TextEditingController();
+  final instructions = TextEditingController();
   final prompt = TextEditingController();
   final reference = TextEditingController();
   final referenceFocus = FocusNode();
-  String? promptFile;
-  String? referenceFile;
+  Json? promptFile;
+  Json? referenceFile;
   Json? marks;
   Json? checkedPaper;
   final questionDrafts = [_QuestionDraft()];
   bool usePaper = false;
+  String get draftKey =>
+      'assignment-author-draft:${widget.teacherId}:${widget.classroom}';
+  bool hasSavedDraft = false;
+
+  void saveDraft() {
+    web.window.localStorage.setItem(
+      draftKey,
+      jsonEncode({
+        'title': name.text,
+        'description': description.text,
+        'instructions': instructions.text,
+        'kind': kind,
+        'paper': usePaper,
+        'deadline': deadline?.toIso8601String(),
+        'prompt': prompt.text,
+        'reference': reference.text,
+        'promptFile': promptFile,
+        'referenceFile': referenceFile,
+        'questions': [
+          for (final question in questionDrafts)
+            {
+              ...question.payload,
+              'promptFile': question.promptFile,
+              'referenceFile': question.referenceFile,
+            },
+        ],
+      }),
+    );
+    setState(() => hasSavedDraft = true);
+  }
+
+  void restoreDraft() {
+    final raw = web.window.localStorage.getItem(draftKey);
+    if (raw == null) return;
+    final draft = jsonDecode(raw) as Json;
+    name.text = draft['title'] as String? ?? '';
+    description.text = draft['description'] as String? ?? '';
+    instructions.text = draft['instructions'] as String? ?? '';
+    kind = draft['kind'] as String? ?? 'Written';
+    usePaper = draft['paper'] == true;
+    deadline = DateTime.tryParse(draft['deadline'] as String? ?? '');
+    prompt.text = draft['prompt'] as String? ?? '';
+    reference.text = draft['reference'] as String? ?? '';
+    promptFile = draft['promptFile'] as Json?;
+    referenceFile = draft['referenceFile'] as Json?;
+    for (final question in questionDrafts) {
+      question.dispose();
+    }
+    questionDrafts.clear();
+    for (final row in rows(draft['questions'])) {
+      final question = _QuestionDraft()
+        ..prompt.text = row['prompt'] as String
+        ..reference.text = row['reference'] as String
+        ..promptFile = row['promptFile'] as Json?
+        ..referenceFile = row['referenceFile'] as Json?;
+      question.criteria.single.dispose();
+      question.criteria
+        ..clear()
+        ..addAll([
+          for (final criterion in rows(row['rubric']))
+            _CriterionDraft()
+              ..clo.text = criterion['clo'] as String
+              ..description.text = criterion['description'] as String
+              ..evidence.text = criterion['evidence'] as String
+              ..reference.text = criterion['reference'] as String
+              ..marks.text = criterion['points']?.toString() ?? '',
+        ]);
+      questionDrafts.add(question);
+    }
+  }
+
+  Future<void> deleteSavedDraft() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Delete saved draft?'),
+        content: const Text(
+          'You can still edit the text currently in the form.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Delete saved draft'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await run(() async {
+        web.window.localStorage.removeItem(draftKey);
+        setState(() => hasSavedDraft = false);
+      });
+    }
+  }
 
   bool get coding => codeLanguages.contains(kind);
 
   @override
   void initState() {
     super.initState();
+    try {
+      hasSavedDraft = web.window.localStorage.getItem(draftKey) != null;
+      if (hasSavedDraft) restoreDraft();
+    } on Object catch (_) {
+      hasSavedDraft = false;
+    }
     reference.addListener(clearMarks);
     prompt.addListener(clearMarks);
   }
@@ -78,8 +212,10 @@ class _PublishFormState extends State<PublishForm>
 
   void pickAttachment({required bool isReference, _QuestionDraft? question}) {
     pickTextAttachment((file) {
-      if (!mounted || pending ||
-          (question != null && !questionDrafts.contains(question))) return;
+      if (!mounted ||
+          pending ||
+          (question != null && !questionDrafts.contains(question)))
+        return;
       run(() async {
         final controller = isReference
             ? question?.reference ?? reference
@@ -88,24 +224,41 @@ class _PublishFormState extends State<PublishForm>
         final response = await api('paper-text', {
           'filename': file.name,
           'file': base64Encode(bytes),
+          'save': true,
         });
         if (!mounted) return;
         final text = response['text'] as String;
-        final edited = controller.text;
-        controller.text = edited.trim().isEmpty ? text : '$edited\n\n$text';
+        final imported = response['attachment'] as Json;
+        final selected = await chooseImportedText(
+          context,
+          controller.text,
+          text,
+        );
+        if (!mounted ||
+            selected == null ||
+            (question != null && !questionDrafts.contains(question))) {
+          await api('remove-attachment', {'id': imported['id']});
+          return;
+        }
+        final previous = question == null
+            ? (isReference ? referenceFile : promptFile)
+            : (isReference ? question.referenceFile : question.promptFile);
+        controller.text = selected;
         setState(() {
           if (question != null) {
             if (isReference) {
-              question.referenceFile = file.name;
+              question.referenceFile = imported;
             } else {
-              question.promptFile = file.name;
+              question.promptFile = imported;
             }
           } else if (isReference) {
-            referenceFile = file.name;
+            referenceFile = imported;
           } else {
-            promptFile = file.name;
+            promptFile = imported;
           }
         });
+        if (previous != null)
+          await api('remove-attachment', {'id': previous['id']});
       });
     });
   }
@@ -121,21 +274,34 @@ class _PublishFormState extends State<PublishForm>
     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
   );
 
-  Widget attachmentButton({bool isReference = false, _QuestionDraft? question}) => FilledButton.icon(
+  Widget attachmentButton({
+    bool isReference = false,
+    _QuestionDraft? question,
+  }) => FilledButton.icon(
     style: toolStyle,
     onPressed: pending
         ? null
         : () => pickAttachment(isReference: isReference, question: question),
     icon: const Icon(Icons.attach_file),
-    label: Text(isReference
-        ? 'Attach reference'
-        : question == null ? 'Attach question paper' : 'Attach question file'),
+    label: Text(
+      isReference
+          ? 'Attach reference'
+          : question == null
+          ? 'Attach question paper'
+          : 'Attach question file',
+    ),
   );
 
-  Widget attachmentName(String filename) => Padding(
-    padding: const EdgeInsets.only(top: 6),
-    child: Text('Imported $filename', style: const TextStyle(color: muted)),
-  );
+  Widget attachmentName(Json attachment, VoidCallback clear) =>
+      attachmentControls(
+        attachment,
+        onRemove: pending
+            ? null
+            : () => run(() async {
+                await api('remove-attachment', {'id': attachment['id']});
+                if (mounted) setState(clear);
+              }),
+      );
 
   Future<void> chooseDeadline() async {
     final now = DateTime.now();
@@ -161,6 +327,8 @@ class _PublishFormState extends State<PublishForm>
   @override
   void dispose() {
     name.dispose();
+    description.dispose();
+    instructions.dispose();
     prompt.dispose();
     reference.dispose();
     referenceFocus.dispose();
@@ -226,22 +394,55 @@ class _PublishFormState extends State<PublishForm>
           throw Exception('Enter the prompt for Question ${index + 1}.');
         }
         final points = question.points;
-        if (points == null || points < 1 || points > 1000) {
-          throw Exception('Enter 1–1000 marks for Question ${index + 1}.');
+        if (points < 1 || points > 1000) {
+          throw Exception(
+            'Enter 1–1000 total marks for Question ${index + 1}.',
+          );
+        }
+        for (final row in question.criteria) {
+          final marks = row.points;
+          if (marks == null ||
+              marks < 1 ||
+              marks > 100 ||
+              row.clo.text.trim().isEmpty ||
+              row.description.text.trim().isEmpty ||
+              row.evidence.text.trim().isEmpty) {
+            throw Exception(
+              'Complete each CLO criterion and enter 1–100 marks in Question ${index + 1}.',
+            );
+          }
         }
       }
     }
     await api('publish', {
       'class_id': widget.classroom,
       'title': name.text,
+      'description': description.text,
+      'instructions': instructions.text,
       if (usePaper) ...paper,
       'kind': kind,
       'marking': usePaper ? 'paper' : 'blocks',
-      if (!usePaper) 'questions': [
-        for (final question in questionDrafts) question.payload,
-      ],
+      if (!usePaper)
+        'questions': [for (final question in questionDrafts) question.payload],
       'deadline': due.toUtc().toIso8601String(),
+      'attachments': [
+        for (final attachment
+            in usePaper
+                ? [promptFile, referenceFile]
+                : [
+                    for (final question in questionDrafts) ...[
+                      question.promptFile,
+                      question.referenceFile,
+                    ],
+                  ])
+          if (attachment != null) attachment['id'],
+      ],
     });
+    try {
+      web.window.localStorage.removeItem(draftKey);
+    } on Object catch (_) {
+      // The assignment is already published.
+    }
     if (mounted) await widget.onSaved();
   });
 
@@ -255,17 +456,63 @@ class _PublishFormState extends State<PublishForm>
           child: section('Question ${index + 1}', Icons.description_outlined, [
             field('Question prompt', question.prompt, lines: 4),
             attachmentButton(question: question),
-            if (question.promptFile case final filename?) attachmentName(filename),
+            if (question.promptFile case final filename?)
+              attachmentName(filename, () => question.promptFile = null),
             const SizedBox(height: 12),
-            TextField(
-              controller: question.marks,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: const InputDecoration(
-                labelText: 'Marks',
-                helperText: '1–1000',
+            title('CLO rubric · ${question.points} marks'),
+            for (final (criterionIndex, criterion) in question.criteria.indexed)
+              Padding(
+                key: ObjectKey(criterion),
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    field('CLO identifier', criterion.clo),
+                    field('Criterion description', criterion.description),
+                    field(
+                      'Expected evidence (comma-separated)',
+                      criterion.evidence,
+                    ),
+                    field(
+                      'Criterion reference (optional)',
+                      criterion.reference,
+                    ),
+                    TextField(
+                      controller: criterion.marks,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(
+                        labelText: 'Maximum marks',
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    if (question.criteria.length > 1)
+                      TextButton(
+                        onPressed: pending
+                            ? null
+                            : () {
+                                setState(
+                                  () => question.criteria.removeAt(
+                                    criterionIndex,
+                                  ),
+                                );
+                                WidgetsBinding.instance.addPostFrameCallback(
+                                  (_) => criterion.dispose(),
+                                );
+                              },
+                        child: const Text('Remove criterion'),
+                      ),
+                  ],
+                ),
               ),
-              onChanged: (_) => setState(() {}),
+            TextButton.icon(
+              onPressed: pending || question.criteria.length >= 12
+                  ? null
+                  : () => setState(
+                      () => question.criteria.add(_CriterionDraft()),
+                    ),
+              icon: const Icon(Icons.add),
+              label: const Text('Add criterion'),
             ),
             const SizedBox(height: 12),
             if (coding)
@@ -276,19 +523,26 @@ class _PublishFormState extends State<PublishForm>
                 label: 'Reference solution (optional)',
               )
             else
-              field('Reference answer (optional)', question.reference, lines: 4),
+              field(
+                'Reference answer (optional)',
+                question.reference,
+                lines: 4,
+              ),
             attachmentButton(isReference: true, question: question),
-            if (question.referenceFile case final filename?) attachmentName(filename),
+            if (question.referenceFile case final filename?)
+              attachmentName(filename, () => question.referenceFile = null),
             if (questionDrafts.length > 1)
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
-                  onPressed: pending ? null : () {
-                    setState(() => questionDrafts.removeAt(index));
-                    WidgetsBinding.instance.addPostFrameCallback(
-                      (_) => question.dispose(),
-                    );
-                  },
+                  onPressed: pending
+                      ? null
+                      : () {
+                          setState(() => questionDrafts.removeAt(index));
+                          WidgetsBinding.instance.addPostFrameCallback(
+                            (_) => question.dispose(),
+                          );
+                        },
                   icon: const Icon(Icons.delete_outline),
                   label: Text('Remove question ${index + 1}'),
                 ),
@@ -310,7 +564,7 @@ class _PublishFormState extends State<PublishForm>
             label: const Text('Add question'),
           ),
           Text(
-            'Total marks: ${questionDrafts.fold<int>(0, (sum, question) => sum + (question.points ?? 0))}',
+            'Total marks: ${questionDrafts.fold<int>(0, (sum, question) => sum + question.points)}',
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
         ],
@@ -325,6 +579,8 @@ class _PublishFormState extends State<PublishForm>
         final wide = constraints.maxWidth >= 780;
         final details = section('Assignment details', Icons.tune_outlined, [
           field(kind == 'Quiz' ? 'Quiz title' : 'Assignment title', name),
+          field('Description (optional)', description, lines: 2),
+          field('Instructions (optional)', instructions, lines: 3),
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: DropdownButtonFormField<String>(
@@ -411,7 +667,8 @@ class _PublishFormState extends State<PublishForm>
                 ),
               ],
             ),
-            if (promptFile case final filename?) attachmentName(filename),
+            if (promptFile case final filename?)
+              attachmentName(filename, () => promptFile = null),
             if (marks case final result?)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
@@ -456,18 +713,39 @@ class _PublishFormState extends State<PublishForm>
                 lines: 4,
               ),
             attachmentButton(isReference: true),
-            if (referenceFile case final filename?) attachmentName(filename),
+            if (referenceFile case final filename?)
+              attachmentName(filename, () => referenceFile = null),
           ],
         );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             title(kind == 'Quiz' ? 'Create quiz' : 'Create assignment'),
+            Wrap(
+              spacing: 8,
+              children: [
+                OutlinedButton(
+                  onPressed: pending
+                      ? null
+                      : () => run(() async => saveDraft()),
+                  child: Text(
+                    hasSavedDraft ? 'Update saved draft' : 'Save draft',
+                  ),
+                ),
+                if (hasSavedDraft)
+                  TextButton(
+                    onPressed: pending ? null : deleteSavedDraft,
+                    child: const Text('Delete saved draft'),
+                  ),
+              ],
+            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Use a question paper'),
               value: usePaper,
-              onChanged: pending ? null : (value) => setState(() => usePaper = value),
+              onChanged: pending
+                  ? null
+                  : (value) => setState(() => usePaper = value),
             ),
             if (!usePaper) ...[
               details,

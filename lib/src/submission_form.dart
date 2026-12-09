@@ -19,10 +19,8 @@ class _AnswerDraft {
   final answer = TextEditingController();
   final answerFocus = FocusNode();
   String? diagnostic;
-  String? revision;
   bool codePassed = false;
-  Uint8List? photo;
-  String? attachmentName;
+  Json? attachment;
 
   void dispose() {
     answerFocus.dispose();
@@ -40,6 +38,7 @@ class _SubmissionFormState extends State<SubmissionForm>
   final reflection = TextEditingController();
   final events = <String>[];
   bool submitting = false;
+  Json? runner;
   late bool wasHidden;
   late int tabSwitches;
   late final JSFunction visibility;
@@ -48,17 +47,85 @@ class _SubmissionFormState extends State<SubmissionForm>
 
   bool get coding => codeLanguages.contains(widget.assignment['kind']);
   String get pasteKey => '$switchKey:paste';
+  String get draftKey => '$switchKey:draft';
+
+  void restoreDraft() {
+    try {
+      final raw = web.window.localStorage.getItem(draftKey);
+      if (raw == null) return;
+      final draft = jsonDecode(raw);
+      if (draft is! Json || draft['answers'] is! List) return;
+      final stored = draft['answers'] as List;
+      if (stored.length != answers.length ||
+          stored.any((text) => text is! String))
+        return;
+      for (final (index, answer) in answers.indexed) {
+        answer.answer.text = stored[index] as String;
+      }
+      reflection.text = draft['reflection'] as String? ?? '';
+      final files = draft['attachments'];
+      if (files is List && files.length == answers.length) {
+        for (final (index, answer) in answers.indexed) {
+          if (files[index] case final Json attachment)
+            answer.attachment = attachment;
+        }
+      }
+    } on Object catch (_) {
+      // Storage may be disabled by browser policy.
+    }
+  }
+
+  void persistDraft() {
+    try {
+      web.window.localStorage.setItem(
+        draftKey,
+        jsonEncode({
+          'answers': [for (final draft in answers) draft.answer.text],
+          'attachments': [for (final draft in answers) draft.attachment],
+          'reflection': reflection.text,
+        }),
+      );
+    } on Object catch (_) {
+      // The current editor still works when persistent browser storage is unavailable.
+    }
+  }
+
+  void clearDraft() {
+    try {
+      web.window.localStorage.removeItem(draftKey);
+    } on Object catch (_) {
+      // Submission has already succeeded.
+    }
+  }
 
   String get switchKey =>
       'assignment-switches:${widget.studentId}:${widget.assignment['id']}';
 
+  Future<void> loadRunner() async {
+    try {
+      final dependencies = await api('dependencies');
+      final status =
+          (dependencies['runners'] as Json?)?[widget.assignment['kind']]
+              as Json?;
+      if (mounted) setState(() => runner = status);
+    } on Exception {
+      // The action endpoint can give a specific diagnostic if status was unavailable.
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    if (coding) loadRunner();
     answers = List.generate(
       questionBlocks ? questions.length : 1,
       (_) => _AnswerDraft(),
     );
+    restoreDraft();
+    for (final draft in answers) {
+      draft.answer.addListener(persistDraft);
+    }
+    reflection.addListener(persistDraft);
     tabSwitches =
         int.tryParse(web.window.sessionStorage.getItem(switchKey) ?? '') ?? 0;
     wasHidden = web.document.hidden;
@@ -110,61 +177,13 @@ class _SubmissionFormState extends State<SubmissionForm>
     final normalized = text.replaceAll('\r\n', '\n').trim();
     if (normalized.isNotEmpty) {
       if (pasteSamples.length == 20) pasteSamples.removeAt(0);
-      pasteSamples.add((draft, String.fromCharCodes(normalized.runes.take(240))));
+      pasteSamples.add((
+        draft,
+        String.fromCharCodes(normalized.runes.take(240)),
+      ));
     }
     web.window.sessionStorage.setItem(pasteKey, '$pasteCount');
     record('Text pasted into the answer editor');
-  }
-
-  Future<void> pasteCode(_AnswerDraft draft) => run(() async {
-    final answer = draft.answer;
-    final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
-    if (!mounted) return;
-    final text = clipboard?.text;
-    if (text == null || text.isEmpty) {
-      throw Exception('No text was found on the clipboard.');
-    }
-    final selection = answer.selection;
-    final start = selection.isValid ? selection.start : answer.text.length;
-    final end = selection.isValid ? selection.end : start;
-    answer.value = TextEditingValue(
-      text: answer.text.replaceRange(start, end, text),
-      selection: TextSelection.collapsed(offset: start + text.length),
-    );
-    recordPaste(draft, text);
-    draft.answerFocus.requestFocus();
-  });
-
-  void pickAnswerAttachment(_AnswerDraft draft) {
-    pickTextAttachment((file) {
-      if (!mounted || pending || deadlinePassed(widget.assignment)) return;
-      run(() async {
-        final bytes = await readAttachmentBytes(file);
-        final result = await api('answer-text', {
-          'assignment': widget.assignment['id'],
-          'filename': file.name,
-          'file': base64Encode(bytes),
-        });
-        if (!mounted || deadlinePassed(widget.assignment)) return;
-        final imported = result['text'] as String;
-        final edited = draft.answer.text;
-        final combined = edited.trim().isEmpty ? imported : '$edited\n\n$imported';
-        final limit = !questionBlocks && coding && questions.length > 1
-            ? questions.length * 12000
-            : 12000;
-        if (combined.runes.length > limit) {
-          throw Exception('The combined answer must be $limit characters or fewer.');
-        }
-        final filename = file.name.toLowerCase();
-        final isImage = filename.endsWith('.png') ||
-            filename.endsWith('.jpg') || filename.endsWith('.jpeg');
-        draft.photo = isImage ? bytes : null;
-        draft.attachmentName = file.name;
-        draft.answer.text = combined;
-        draft.diagnostic = null;
-        record(isImage ? 'OCR transcription added' : 'Answer file imported');
-      });
-    });
   }
 
   static const navy = Color(0xff092957);
@@ -220,7 +239,12 @@ class _SubmissionFormState extends State<SubmissionForm>
   List<Widget> answerFields(_AnswerDraft draft, String language, bool quiz) {
     final answer = draft.answer;
     final answerFocus = draft.answerFocus;
+    final unavailable = runner?['available'] == false;
     return [
+      if (coding && unavailable)
+        Text(
+          "Start Docker, then run ${runner!['setup']} and reopen this assignment.",
+        ),
       if (coding) ...[
         if (!questionBlocks && questions.length > 1)
           Padding(
@@ -238,38 +262,21 @@ class _SubmissionFormState extends State<SubmissionForm>
         ),
       ] else
         field(
-          quiz
-              ? 'Your answer'
-              : 'Written answer or corrected transcription',
+          quiz ? 'Your answer' : 'Written answer',
           answer,
           lines: 9,
           focusNode: answerFocus,
         ),
       if (language == 'Java')
-        const Text(
-          'Use a Main class with a public static void main method.',
-        ),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          FilledButton.icon(
-            style: toolStyle,
-            onPressed: pending ? null : () => pickAnswerAttachment(draft),
-            icon: const Icon(Icons.attach_file),
-            label: const Text('Attach answer file'),
-          ),
-          if (coding)
+        const Text('Use a Main class with a public static void main method.'),
+      if (coding)
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
             FilledButton.icon(
               style: toolStyle,
-              onPressed: pending ? null : () => pasteCode(draft),
-              icon: const Icon(Icons.content_paste),
-              label: const Text('Paste code'),
-            ),
-          if (coding)
-            FilledButton.icon(
-              style: toolStyle,
-              onPressed: pending
+              onPressed: pending || (unavailable && language != "Python")
                   ? null
                   : () => run(() async {
                       final result = await api('check', {
@@ -286,7 +293,6 @@ class _SubmissionFormState extends State<SubmissionForm>
               icon: const Icon(Icons.rule),
               label: const Text('Check code'),
             ),
-          if (coding)
             FilledButton.icon(
               style: toolStyle.copyWith(
                 backgroundColor: WidgetStateProperty.resolveWith(
@@ -300,7 +306,7 @@ class _SubmissionFormState extends State<SubmissionForm>
                       : Colors.white,
                 ),
               ),
-              onPressed: pending
+              onPressed: pending || unavailable
                   ? null
                   : () => run(() async {
                       final result = await api('run', {
@@ -319,38 +325,21 @@ class _SubmissionFormState extends State<SubmissionForm>
               icon: const Icon(Icons.play_arrow),
               label: Text('Run $language'),
             ),
-          FilledButton.icon(
-            style: toolStyle,
-            icon: const Icon(Icons.history),
-            onPressed: pending
-                ? null
-                : () {
-                    if (answer.text.trim().isEmpty ||
-                        draft.revision == answer.text)
-                      return;
-                    draft.revision = answer.text;
-                    record('Revision saved');
-                  },
-            label: const Text('Record revision'),
-          ),
-        ],
-      ),
-      if (draft.attachmentName case final filename?)
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Text('Imported $filename', style: const TextStyle(color: muted)),
+          ],
         ),
-      if (draft.photo != null)
-        Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: Image.memory(
-              draft.photo!,
-              height: 104,
-              semanticLabel: 'Uploaded assignment photo',
-            ),
-          ),
+      if (draft.attachment case final attachment?)
+        attachmentControls(
+          attachment,
+          onRemove: pending
+              ? null
+              : () => run(() async {
+                  await api('remove-attachment', {'id': attachment['id']});
+                  if (!mounted) return;
+                  setState(() {
+                    draft.attachment = null;
+                  });
+                  persistDraft();
+                }),
         ),
       if (draft.diagnostic != null)
         Container(
@@ -403,8 +392,14 @@ class _SubmissionFormState extends State<SubmissionForm>
           const SizedBox(height: 8),
           if (closed) const Text('The submission deadline has passed.'),
           Text('Answer pastes recorded: $pasteCount'),
+          for (final key in ['description', 'instructions'])
+            if ((widget.assignment[key] as String? ?? '').isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: SelectableText(widget.assignment[key] as String),
+              ),
           Text(
-            'Tab switches: $tabSwitches · 1 mark deducted per switch',
+            'Recorded tab switches: $tabSwitches',
             style: const TextStyle(color: muted),
           ),
           if (!questionBlocks)
@@ -446,11 +441,7 @@ class _SubmissionFormState extends State<SubmissionForm>
                   'Briefly explain one decision you made in your answer.',
                 ),
               ),
-              field(
-                'Type your reflection here (required)',
-                reflection,
-                lines: 3,
-              ),
+              field('Reflection (optional)', reflection, lines: 3),
             ]),
             Text(
               '${events.length} assignment activities recorded',
@@ -471,7 +462,7 @@ class _SubmissionFormState extends State<SubmissionForm>
                   : () => run(() async {
                       submitting = true;
                       try {
-                        await api('submit', {
+                        final result = await api('submit', {
                           'assignment': widget.assignment['id'],
                           if (questionBlocks)
                             'answers': [
@@ -491,18 +482,41 @@ class _SubmissionFormState extends State<SubmissionForm>
                             ],
                           },
                           'reflection': reflection.text,
+                          'attachments': [
+                            for (final draft in answers)
+                              if (draft.attachment case final attachment?)
+                                attachment['id'],
+                          ],
                           'events': events,
                           'tab_switches': tabSwitches,
                           'paste_count': pasteCount,
                         });
                         web.window.sessionStorage.removeItem(switchKey);
                         web.window.sessionStorage.removeItem(pasteKey);
+                        clearDraft();
+                        if (mounted) {
+                          await showDialog<void>(
+                            context: context,
+                            builder: (dialog) => AlertDialog(
+                              title: const Text('Assignment submitted'),
+                              content: SelectableText(
+                                "Receipt: ${result['receipt']}",
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(dialog),
+                                  child: const Text('Done'),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
                         if (mounted) await widget.onSaved();
                       } finally {
                         submitting = false;
                       }
                     }),
-              child: const Text('Submit and grade'),
+              child: const Text('Submit assignment'),
             ),
           ],
         ],

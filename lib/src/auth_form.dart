@@ -40,13 +40,16 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
 
   String? get emailError {
     final value = email.text;
+    if (value.trimLeft() != value) {
+      return 'Start your email without a space.';
+    }
+    if (value.runes.length > 20) return 'Use at most 20 characters.';
     if (!RegExp(
       r'^[^@\s]+@[^@\s]+\.com$',
       caseSensitive: false,
     ).hasMatch(value)) {
       return 'Enter an email with @ that ends in .com.';
     }
-    if (value.runes.length > 20) return 'Use at most 20 characters.';
     return null;
   }
 
@@ -56,11 +59,13 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
       return 'Start your password without a space.';
     }
     if (value.runes.length < 8 ||
-        value.runes.length > 15 ||
+        value.runes.length > 128 ||
         !RegExp(r'[A-Z]').hasMatch(value) ||
         !RegExp(r'[0-9]').hasMatch(value) ||
-        !RegExp(r"""[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]""").hasMatch(value)) {
-      return 'Use 8–15 characters with a capital letter, a number and a symbol.';
+        !RegExp(
+          r"""[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]""",
+        ).hasMatch(value)) {
+      return 'Use 8–128 characters with a capital letter, a number and a symbol.';
     }
     return null;
   }
@@ -168,7 +173,8 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
                     errorText: fieldError(name, nameError),
                     errorMaxLines: 2,
                     labelText: 'Full name',
-                    helperText: '3–30 characters. Start with a letter.',
+                    helperText:
+                        '3–30 characters. Start with a letter and use no numbers.',
                     helperMaxLines: 2,
                   ),
                 ),
@@ -181,7 +187,12 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
               TextField(
                 controller: email,
                 onChanged: (_) => fieldChanged(email),
-                keyboardType: TextInputType.emailAddress,
+                // Browser email inputs strip leading spaces before onChanged.
+                keyboardType: register
+                    ? TextInputType.text
+                    : TextInputType.emailAddress,
+                autocorrect: false,
+                enableSuggestions: false,
                 autofillHints: const [AutofillHints.email],
                 decoration: InputDecoration(
                   labelText: 'Email address',
@@ -210,7 +221,7 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
                         setState(() => showPassword = !showPassword),
                   ),
                   helperText: register
-                      ? '8–15 characters with a capital letter, a number and a symbol'
+                      ? '8–128 characters with a capital letter, a number and a symbol'
                       : null,
                   helperMaxLines: 2,
                 ),

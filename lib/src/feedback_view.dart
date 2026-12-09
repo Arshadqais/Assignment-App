@@ -160,7 +160,7 @@ class _FeedbackViewState extends State<FeedbackView> {
                 ),
                 if (release['match_percent'] != null)
                   Text(
-                    "Reference and rubric match: ${release['match_percent']}%",
+                    "Rubric score: ${release['match_percent']}%",
                   ),
                 if (release['source'] != null)
                   Text("Grading method: ${release['source']}"),
@@ -171,7 +171,7 @@ class _FeedbackViewState extends State<FeedbackView> {
                     title: Text(row['clo'] as String),
                     trailing: Text('${scores[index]} / ${row['points']}'),
                   ),
-                if (tabSwitches > 0)
+                if (deduction > 0)
                   ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,

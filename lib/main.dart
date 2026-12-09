@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:ui' show ImageFilter;
@@ -7,6 +8,8 @@ import 'package:flutter/rendering.dart' show RenderEditable;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:web/web.dart' as web;
+
+import 'src/import_choice.dart';
 
 part 'src/api.dart';
 part 'src/theme.dart';
