@@ -333,12 +333,41 @@ def grade_questions(assignment, parts, *, check_syntax=True):
     }
 
 
+def apply_coding_paste_policy(assignment, submission, grade):
+    if assignment["kind"] not in RUNNERS or os.getenv("ASSIGNMENT_ZERO_PASTED_CODE", "1") != "1":
+        return
+    parts = submission.get("questions") or [submission]
+    questions = assignment.get("questions") or [assignment]
+    scores = grade["scores"][:]
+    offset = 0
+    penalties = []
+    for index, (question, part) in enumerate(zip(questions, parts, strict=True), 1):
+        count = len(question["rubric"])
+        evidence = part.get("paste_locations", [])
+        if evidence:
+            original = scores[offset:offset + count]
+            scores[offset:offset + count] = [0] * count
+            penalties.append({"question_id": question.get("id", index), "question": index,
+                              "evidence": evidence, "original_scores": original,
+                              "deduction": sum(original), "final_marks": 0})
+            reason = "Browser-reported pasted code remains in the submitted answer. Teacher review can override the provisional zero."
+            grade["findings"].append({"location": f"Question {index}", "issue": reason})
+            if grade.get("questions"):
+                grade["questions"][index - 1]["scores"] = [0] * count
+                grade["questions"][index - 1]["findings"].append({"location": "Paste evidence", "issue": reason})
+        offset += count
+    if penalties:
+        grade["scores"] = scores
+        grade["paste_penalties"] = penalties
+
+
 def assess_submission(assignment, submission):
     try:
         if submission.get("questions"):
             grade = grade_questions(assignment, submission["questions"])
         else:
             grade = auto_grade(assignment, submission)
+        apply_coding_paste_policy(assignment, submission, grade)
         return grade, "Awaiting teacher review"
     except Exception as error:
         logging.error("Grading failed (%s)", type(error).__name__)
@@ -348,10 +377,9 @@ def assess_submission(assignment, submission):
         }, "Grading failed"
 
 
-def release_grade(grade, assignment, tab_switches, answer):
+def release_grade(grade, assignment, answer):
     base = sum(grade["scores"])
     maximum = sum(row["points"] for row in assignment["rubric"])
-    deduction = 0
     coverage = grade.get("reference_coverage_percent")
     if coverage is None and assignment["reference"] and not assignment.get("questions"):
         coverage = round(100 * reference_coverage(assignment, answer), 1)
@@ -360,9 +388,7 @@ def release_grade(grade, assignment, tab_switches, answer):
         "marking": "paper" if any("steps" in row for row in assignment["rubric"]) else "legacy",
         "match_percent": round(100 * base / maximum, 1),
         "reference_coverage_percent": coverage,
-        "tab_switches": tab_switches,
-        "deduction": deduction,
-        "final_score": base - deduction,
+        "final_score": base,
         "feedback": grade["feedback"],
         "source": grade["source"],
         "rubric": [
@@ -675,7 +701,7 @@ TOTAL_MARKS = re.compile(
 )
 PART_MARKS = re.compile(
     r"^(?P<label>.+?)\s*(?:[\[(]\s*(?P<bracket>\d+)\s*(?:marks?|points?)\s*[\])]"
-    r"|[-–—:]\s*(?P<unbracketed>\d+)\s*(?:marks?|points?)"
+    r"|[,–—:-]\s*(?P<unbracketed>\d+)\s*(?:marks?|points?)"
     r"|(?:marks?|points?)\s*\(\s*(?P<marks_first>\d+)\s*\))\s*[.:]?$",
     re.IGNORECASE,
 )
@@ -685,7 +711,7 @@ MAX_COMBINED_SOURCE = 6 * MAX_QUESTION_SOURCE
 
 
 QUESTION_HEADING = re.compile(
-    r"^(?:question|qeustion|quesiton|q)\s*(\d+)(?=\s|[:.)–—-]|$)", re.IGNORECASE,
+    r"^(?:(?:question|qeustion|quesiton)\s*(?:no\.?\s*)?|q\.?\s*)(\d+)(?=\s|[:.)–—-]|$)", re.IGNORECASE,
 )
 SOLUTION_HEADING = re.compile(
     r"^(?:solution|solutin|answer|question|q)\s*(\d+)\s*[:.)–—-]?\s*$", re.IGNORECASE,
@@ -740,11 +766,13 @@ def numbered_paper(prompt, reference, kind):
     lines = prompt.splitlines()
     headings = [(index, int(match[1])) for index, line in enumerate(lines)
                 if (match := QUESTION_HEADING.match(paper_heading(line)))]
-    if len(headings) < 2:
+    if not headings:
         return None
-    if len(headings) > 6 or [number for _, number in headings] != list(range(1, len(headings) + 1)):
-        raise ValueError("Number the questions in order from Question 1, with up to 6 questions.")
+    if len(headings) > 10 or [number for _, number in headings] != list(range(1, len(headings) + 1)):
+        raise ValueError("Number the questions in order from Question 1, with up to 10 questions.")
     references = source_sections(reference, kind, teacher=True) if reference.strip() else {}
+    if len(headings) == 1 and reference.strip() and not references:
+        references = {1: (reference, 0)}
     if reference.strip():
         validate_sections(references, len(headings), reference=True)
 
@@ -896,8 +924,8 @@ def assessment_question(data):
 def assessment_questions(data, kind):
     questions = data.get("questions")
     if data.get("marking") == "blocks":
-        if not isinstance(questions, list) or not 1 <= len(questions) <= 6:
-            raise ValueError("Add between 1 and 6 questions.")
+        if not isinstance(questions, list) or not 1 <= len(questions) <= 10:
+            raise ValueError("Add between 1 and 10 questions.")
         blocks = []
         for question in questions:
             if not isinstance(question, dict):
@@ -944,7 +972,7 @@ def assessment_questions(data, kind):
         questions = numbered_paper(prompt, reference, kind)
         if questions is None:
             return assessment_question(data)
-        return combined_assessment(questions) | {"prompt": prompt, "reference": reference}
+        return combined_assessment(questions) | {"prompt": prompt, "reference": reference, "question_blocks": True}
     if kind not in RUNNERS or not isinstance(questions, list) or not 2 <= len(questions) <= 6:
         raise ValueError("Choose between 2 and 6 questions for a multi-question coding assignment.")
     if any(not isinstance(question, dict) for question in questions):
@@ -1037,7 +1065,7 @@ def attachment_path(identifier):
 
 
 def bind_attachments(store, user, identifiers, *, assignment, submission=None):
-    if not isinstance(identifiers, list) or len(identifiers) > 12 or any(
+    if not isinstance(identifiers, list) or len(identifiers) > 20 or any(
         not isinstance(identifier, str) for identifier in identifiers
     ) or len(set(identifiers)) != len(identifiers):
         raise ValueError("Invalid attachment list.")
@@ -1145,8 +1173,10 @@ class Handler(SimpleHTTPRequestHandler):
             raw_email = data["email"]
             if raw_email != raw_email.lstrip():
                 raise ValueError("Start your email without a space.")
-            if len(raw_email) > 20 or raw_email != raw_email.strip() or not email.endswith(".com"):
-                raise ValueError("Enter an email with @ that ends in .com and has at most 20 characters.")
+            if raw_email != raw_email.strip() or not re.fullmatch(
+                r"[^@\s]+@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}", raw_email
+            ):
+                raise ValueError("Enter a valid email address.")
             raw_name = data.get("name")
             if not isinstance(raw_name, str) or not raw_name or not raw_name[0].isalpha():
                 raise ValueError("Start your name with a letter.")
@@ -1536,7 +1566,7 @@ class Handler(SimpleHTTPRequestHandler):
                 feedback = required(data, "feedback", 4000)
                 released = release_grade(submission["draft"] | {
                     "scores": scores, "feedback": feedback, "source": "Teacher approved",
-                }, assignment, submission.get("tab_switches", 0), submission["answer"])
+                }, assignment, submission["answer"])
                 if submission.get("released") != released:
                     if submission.get("released"):
                         submission.setdefault("grading_revisions", []).append(submission["released"])
@@ -1552,6 +1582,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if kind not in ("Written", "Quiz", *RUNNERS):
                     raise ValueError("Choose an assignment type.")
                 fields = assessment_questions(data, kind)
+                if not 1 <= sum(row["points"] for row in fields["rubric"]) <= 20:
+                    raise ValueError("Total assignment marks cannot exceed 20.")
                 assignment = {
                     "id": uuid4().hex, "kind": kind, "class_id": class_id, **fields,
                     "title": required(data, "title", 120),
@@ -1609,9 +1641,6 @@ class Handler(SimpleHTTPRequestHandler):
             not isinstance(event, str) or len(event) > 120 for event in events
         ):
             raise ValueError("Invalid activity log.")
-        tab_switches = data.get("tab_switches", 0)
-        if type(tab_switches) is not int or not 0 <= tab_switches <= 2**31 - 1:
-            raise ValueError("Invalid tab switch count.")
         paste_count = data.get("paste_count", 0)
         if type(paste_count) is not int or not 0 <= paste_count <= 2**31 - 1:
             raise ValueError("Invalid answer paste count.")
@@ -1657,7 +1686,7 @@ class Handler(SimpleHTTPRequestHandler):
             "id": uuid4().hex, "assignment": assignment["id"], "title": assignment["title"],
             "student": user["name"], "student_id": user["id"], "answer": answer,
             "reflection": reflection.strip(), "events": events,
-            "tab_switches": tab_switches, "paste_count": paste_count, "paste_locations": locations,
+            "paste_count": paste_count, "paste_locations": locations,
             "time": submitted_at.isoformat(), "released": None, "elapsed_seconds": elapsed,
         }
         if parts:

@@ -39,15 +39,12 @@ class _SubmissionFormState extends State<SubmissionForm>
   final events = <String>[];
   bool submitting = false;
   Json? runner;
-  late bool wasHidden;
-  late int tabSwitches;
-  late final JSFunction visibility;
   late final JSFunction pasteListener;
   late int pasteCount;
 
   bool get coding => codeLanguages.contains(widget.assignment['kind']);
-  String get pasteKey => '$switchKey:paste';
-  String get draftKey => '$switchKey:draft';
+  String get pasteKey => '$assessmentKey:paste';
+  String get draftKey => '$assessmentKey:draft';
 
   void restoreDraft() {
     try {
@@ -63,6 +60,15 @@ class _SubmissionFormState extends State<SubmissionForm>
         answer.answer.text = stored[index] as String;
       }
       reflection.text = draft['reflection'] as String? ?? '';
+      final savedPastes = draft['pasteSamples'];
+      if (savedPastes is List) {
+        for (final item in savedPastes.whereType<List>()) {
+          if (item.length == 2 && item[0] is int && item[1] is String &&
+              (item[0] as int) >= 0 && (item[0] as int) < answers.length) {
+            pasteSamples.add((answers[item[0] as int], item[1] as String));
+          }
+        }
+      }
       final files = draft['attachments'];
       if (files is List && files.length == answers.length) {
         for (final (index, answer) in answers.indexed) {
@@ -83,6 +89,7 @@ class _SubmissionFormState extends State<SubmissionForm>
           'answers': [for (final draft in answers) draft.answer.text],
           'attachments': [for (final draft in answers) draft.attachment],
           'reflection': reflection.text,
+          'pasteSamples': [for (final (owner, text) in pasteSamples) [answers.indexOf(owner), text]],
         }),
       );
     } on Object catch (_) {
@@ -98,7 +105,7 @@ class _SubmissionFormState extends State<SubmissionForm>
     }
   }
 
-  String get switchKey =>
+  String get assessmentKey =>
       'assignment-switches:${widget.studentId}:${widget.assignment['id']}';
 
   Future<void> loadRunner() async {
@@ -126,21 +133,9 @@ class _SubmissionFormState extends State<SubmissionForm>
       draft.answer.addListener(persistDraft);
     }
     reflection.addListener(persistDraft);
-    tabSwitches =
-        int.tryParse(web.window.sessionStorage.getItem(switchKey) ?? '') ?? 0;
-    wasHidden = web.document.hidden;
-    visibility = ((web.Event _) {
-      final hidden = web.document.hidden;
-      if (hidden && !wasHidden && !submitting) {
-        tabSwitches++;
-        web.window.sessionStorage.setItem(switchKey, '$tabSwitches');
-        record('Assignment tab hidden');
-      }
-      wasHidden = hidden;
-    }).toJS;
-    web.document.addEventListener('visibilitychange', visibility);
     pasteCount =
         int.tryParse(web.window.sessionStorage.getItem(pasteKey) ?? '') ?? 0;
+    if (pasteCount < pasteSamples.length) pasteCount = pasteSamples.length;
     pasteListener = ((web.Event event) {
       if (submitting || deadlinePassed(widget.assignment)) return;
       for (final draft in answers) {
@@ -156,7 +151,6 @@ class _SubmissionFormState extends State<SubmissionForm>
 
   @override
   void dispose() {
-    web.document.removeEventListener('visibilitychange', visibility);
     web.document.removeEventListener('paste', pasteListener);
     for (final draft in answers) {
       draft.dispose();
@@ -183,6 +177,7 @@ class _SubmissionFormState extends State<SubmissionForm>
       ));
     }
     web.window.sessionStorage.setItem(pasteKey, '$pasteCount');
+    persistDraft();
     record('Text pasted into the answer editor');
   }
 
@@ -391,17 +386,19 @@ class _SubmissionFormState extends State<SubmissionForm>
           ),
           const SizedBox(height: 8),
           if (closed) const Text('The submission deadline has passed.'),
-          Text('Answer pastes recorded: $pasteCount'),
+          if (coding)
+            Text(
+              pasteCount == 0
+                  ? 'Pasting code into the answer editor may result in zero marks for that question.'
+                  : 'Code paste recorded. Pasted code that remains in the answer may receive zero marks after review.',
+              style: TextStyle(color: pasteCount > 0 ? Theme.of(context).colorScheme.error : muted),
+            ),
           for (final key in ['description', 'instructions'])
             if ((widget.assignment[key] as String? ?? '').isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: SelectableText(widget.assignment[key] as String),
               ),
-          Text(
-            'Recorded tab switches: $tabSwitches',
-            style: const TextStyle(color: muted),
-          ),
           if (!questionBlocks)
             Text(
               rows(
@@ -434,15 +431,16 @@ class _SubmissionFormState extends State<SubmissionForm>
               section(coding ? 'Your code' : 'Your answer', [
                 ...answerFields(answers.single, language, quiz),
               ]),
-            section('Reflection', [
-              const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: Text(
-                  'Briefly explain one decision you made in your answer.',
+            if (!coding)
+              section('Reflection', [
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'Briefly explain one decision you made in your answer.',
+                  ),
                 ),
-              ),
-              field('Reflection (optional)', reflection, lines: 3),
-            ]),
+                field('Reflection (optional)', reflection, lines: 3),
+              ]),
             Text(
               '${events.length} assignment activities recorded',
               style: const TextStyle(color: muted),
@@ -488,10 +486,8 @@ class _SubmissionFormState extends State<SubmissionForm>
                                 attachment['id'],
                           ],
                           'events': events,
-                          'tab_switches': tabSwitches,
                           'paste_count': pasteCount,
                         });
-                        web.window.sessionStorage.removeItem(switchKey);
                         web.window.sessionStorage.removeItem(pasteKey);
                         clearDraft();
                         if (mounted) {

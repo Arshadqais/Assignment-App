@@ -2,8 +2,14 @@ part of '../main.dart';
 
 /// Collects credentials for sign-in or registration in the selected portal.
 class AuthForm extends StatefulWidget {
-  const AuthForm({super.key, required this.role, required this.onSignedIn});
+  const AuthForm({
+    super.key,
+    required this.role,
+    required this.onRoleChanged,
+    required this.onSignedIn,
+  });
   final String role;
+  final ValueChanged<String> onRoleChanged;
   final Future<void> Function(Json) onSignedIn;
 
   @override
@@ -20,55 +26,68 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
   bool validateAll = false;
   final edited = <TextEditingController>{};
 
+  bool startsWithLetter(String value) =>
+      RegExp(r'^\p{L}', unicode: true).hasMatch(value);
+  bool noLeadingWhitespace(String value) => value.trimLeft() == value;
+  bool validNameCharacters(String value) => RegExp(
+    r"^\p{L}[\p{L}\p{M}]*(?:[ '’-]\p{L}[\p{L}\p{M}]*)*$",
+    unicode: true,
+  ).hasMatch(value.trimRight());
+  bool noNameNumbers(String value) =>
+      !RegExp(r'\p{N}', unicode: true).hasMatch(value);
+  bool uppercase(String value) => RegExp(r'[A-Z]').hasMatch(value);
+  bool number(String value) => RegExp(r'[0-9]').hasMatch(value);
+  bool symbol(String value) =>
+      RegExp(r"""[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]""").hasMatch(value);
+
   String? get nameError {
     final value = name.text;
-    if (!RegExp(r'^\p{L}', unicode: true).hasMatch(value)) {
-      return 'Start your name with a letter.';
-    }
-    if (!RegExp(
-      r"^\p{L}[\p{L}\p{M}]*(?:[ '’-]\p{L}[\p{L}\p{M}]*)*$",
-      unicode: true,
-    ).hasMatch(value.trimRight())) {
-      return 'Use letters, spaces, hyphens or apostrophes. No numbers.';
-    }
-    if (value.trimRight().runes.length < 3 ||
-        value.trimRight().runes.length > 30) {
-      return 'Use 3–30 characters.';
-    }
-    return null;
+    if (!noLeadingWhitespace(value)) return 'Name cannot start with a space.';
+    if (!noNameNumbers(value)) return 'Name must not contain numbers.';
+    if (!startsWithLetter(value)) return 'Start your name with a letter.';
+    if (!validNameCharacters(value))
+      return 'Use letters, spaces, hyphens or apostrophes.';
+    final length = value.trimRight().runes.length;
+    return length < 3 || length > 30 ? 'Use 3–30 characters.' : null;
   }
 
   String? get emailError {
     final value = email.text;
-    if (value.trimLeft() != value) {
-      return 'Start your email without a space.';
-    }
-    if (value.runes.length > 20) return 'Use at most 20 characters.';
-    if (!RegExp(
-      r'^[^@\s]+@[^@\s]+\.com$',
-      caseSensitive: false,
-    ).hasMatch(value)) {
-      return 'Enter an email with @ that ends in .com.';
+    if (!noLeadingWhitespace(value)) return 'Start your email without a space.';
+    if (value.runes.length > 254 ||
+        !RegExp(
+          r'^[^@\s]+@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$',
+        ).hasMatch(value)) {
+      return 'Enter a valid email address.';
     }
     return null;
   }
 
   String? get passwordError {
     final value = password.text;
-    if (value.isNotEmpty && value.trimLeft() != value) {
+    if (!noLeadingWhitespace(value))
       return 'Start your password without a space.';
-    }
     if (value.runes.length < 8 ||
         value.runes.length > 128 ||
-        !RegExp(r'[A-Z]').hasMatch(value) ||
-        !RegExp(r'[0-9]').hasMatch(value) ||
-        !RegExp(
-          r"""[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]""",
-        ).hasMatch(value)) {
+        !uppercase(value) ||
+        !number(value) ||
+        !symbol(value)) {
       return 'Use 8–128 characters with a capital letter, a number and a symbol.';
     }
     return null;
   }
+
+  Widget checklist(List<(String, bool)> items) => Wrap(
+    spacing: 12,
+    runSpacing: 4,
+    children: [
+      for (final (label, passed) in items)
+        Text(
+          '${passed ? "✓" : "○"} $label',
+          style: TextStyle(color: passed ? const Color(0xff167344) : muted),
+        ),
+    ],
+  );
 
   void fieldChanged(TextEditingController controller) {
     if (register) setState(() => edited.add(controller));
@@ -118,6 +137,23 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'student', label: Text('Student')),
+                  ButtonSegment(value: 'teacher', label: Text('Teacher')),
+                ],
+                selected: {widget.role},
+                onSelectionChanged: pending
+                    ? null
+                    : (values) {
+                        setState(() {
+                          issue = null;
+                          showPassword = false;
+                        });
+                        widget.onRoleChanged(values.single);
+                      },
+              ),
+              const SizedBox(height: 12),
               SegmentedButton<bool>(
                 segments: const [
                   ButtonSegment(
@@ -178,11 +214,23 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
                     helperMaxLines: 2,
                   ),
                 ),
+                checklist([
+                  ('Starts with a letter', startsWithLetter(name.text)),
+                  (
+                    'No numbers',
+                    name.text.isNotEmpty && noNameNumbers(name.text),
+                  ),
+                  ('Valid name characters', validNameCharacters(name.text)),
+                  (
+                    'At least three characters',
+                    name.text.trimRight().runes.length >= 3,
+                  ),
+                  (
+                    'No leading spaces',
+                    name.text.isNotEmpty && noLeadingWhitespace(name.text),
+                  ),
+                ]),
                 const SizedBox(height: 12),
-              ],
-              if (register) ...[
-                const Text('Example: example@gmail.com'),
-                const SizedBox(height: 4),
               ],
               TextField(
                 controller: email,
@@ -196,6 +244,7 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
                 autofillHints: const [AutofillHints.email],
                 decoration: InputDecoration(
                   labelText: 'Email address',
+                  hintText: 'example@gmail.com',
                   errorText: fieldError(email, emailError),
                   errorMaxLines: 2,
                 ),
@@ -228,6 +277,21 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
                 onSubmitted: pending ? null : (_) => submit(),
               ),
               const SizedBox(height: 12),
+              if (register)
+                checklist([
+                  (
+                    'At least eight characters',
+                    password.text.runes.length >= 8,
+                  ),
+                  ('Uppercase letter', uppercase(password.text)),
+                  ('Number', number(password.text)),
+                  ('Special symbol', symbol(password.text)),
+                  (
+                    'No leading spaces',
+                    password.text.isNotEmpty &&
+                        noLeadingWhitespace(password.text),
+                  ),
+                ]),
               status(),
               FilledButton(
                 onPressed: pending ? null : submit,

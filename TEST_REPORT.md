@@ -19,3 +19,10 @@
 - Windows and macOS setup and OCR were not executed in the Linux Cloud environment.
 - Core relational records use SQLite. Questions, criteria, answers and grading history remain nested within their parent record payloads.
 - Teacher drafts are local to a browser and class. The paper-based authoring mode remains separate. Attachment previews use editable extracted text and a download for the original; inline original PDF/DOCX preview and abandoned-upload cleanup are pending.
+
+## Sign-in and assessment update
+
+- The Python suite passed 19 tests. Added coverage for the publishing limit, retained paste evidence on a single coding question, numbered papers with 1, 3, 5, and 10 questions, and connected subparts in a generated DOCX.
+- Flutter dependency installation, analysis, 3 widget tests, and the web build passed.
+- Chromium verified direct sign-in, two independent Python workspaces, draft recovery, submission, teacher correction, and release.
+- The supplied attachment contained requirements only. The named Advanced Programming DOCX and macOS runtime were unavailable for direct verification.

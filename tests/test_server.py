@@ -95,6 +95,42 @@ class ImportTests(unittest.TestCase):
                 self.assertIn("Assignment Studio", server.read_paper(attachment(name, output.getvalue())))
 
 
+class PaperWorkspaceTests(unittest.TestCase):
+    def test_numbered_questions_generate_independent_workspaces(self):
+        for count in (1, 3, 5, 10):
+            with self.subTest(count=count):
+                paper = "\n".join(f"Question {index}: Print a message (2 marks)"
+                                  for index in range(1, count + 1))
+                fields = server.assessment_questions({"prompt": paper, "marking": "paper"}, "Python")
+                self.assertTrue(fields["question_blocks"])
+                self.assertEqual(len(fields["questions"]), count)
+                self.assertEqual(sum(row["points"] for row in fields["rubric"]), 2 * count)
+
+    def test_connected_parts_share_one_workspace_per_question(self):
+        paper = """Total Marks: 20
+Question No. 1: Object-Oriented Programming (10 marks)
+Part (a): Base class, 4 marks.
+Part (b): Inheritance and method overriding, 4 marks.
+Part (c): Demonstration, 2 marks.
+Q.2: File Handling and Exception Handling (10 marks)
+Part (a): File reading, 3 marks.
+Part (b): Exception handling, 4 marks.
+Part (c): Data processing, 3 marks."""
+        from xml.sax.saxutils import escape
+
+        paragraphs = "".join(f"<w:p><w:r><w:t>{escape(line)}</w:t></w:r></w:p>" for line in paper.splitlines())
+        document = io.BytesIO()
+        with ZipFile(document, "w") as archive:
+            archive.writestr("word/document.xml",
+                             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                             f"<w:body>{paragraphs}</w:body></w:document>")
+        extracted = server.read_paper(attachment("advanced-programming-fixture.docx", document.getvalue()))
+        fields = server.assessment_questions({"prompt": extracted, "marking": "paper"}, "Python")
+        self.assertTrue(fields["question_blocks"])
+        self.assertEqual([[row["points"] for row in q["rubric"]] for q in fields["questions"]],
+                         [[4, 4, 2], [3, 4, 3]])
+
+
 class GradingTests(unittest.TestCase):
     assignment = {"prompt": "Explain evaporation in the water cycle.", "reference": "Water becomes vapor.",
                   "kind": "Written", "rubric": [{"clo": "CLO1", "points": 10, "evidence": "becomes vapor"}]}
@@ -112,7 +148,21 @@ class GradingTests(unittest.TestCase):
                 with self.subTest(answer=answer):
                     grade = server.auto_grade(self.assignment, {"answer": answer})
                     self.assertEqual(grade["scores"], [score])
-                    self.assertEqual(server.release_grade(grade, self.assignment, 3, answer)["final_score"], score)
+                    self.assertEqual(server.release_grade(grade, self.assignment, answer)["final_score"], score)
+
+    def test_only_coding_question_with_retained_paste_is_zeroed(self):
+        question = {"rubric": [{"clo": "CLO1", "points": 10}]}
+        assignment = {"kind": "Python", "questions": [question, question]}
+        evidence = {"line": 1, "end_line": 1, "excerpt": "print(1)"}
+        submission = {"questions": [{"paste_locations": []}, {"paste_locations": [evidence]}]}
+        grade = {"scores": [8, 9], "findings": [],
+                 "questions": [{"scores": [8], "findings": []}, {"scores": [9], "findings": []}]}
+        with patch.dict(server.os.environ, {"ASSIGNMENT_ZERO_PASTED_CODE": "1"}):
+            server.apply_coding_paste_policy(assignment, submission, grade)
+        self.assertEqual(grade["scores"], [8, 0])
+        self.assertEqual(grade["paste_penalties"][0]["deduction"], 9)
+        self.assertEqual(grade["paste_penalties"][0]["question"], 2)
+
 
     def test_structured_semantic_response_and_invalid_marks(self):
         answer = "Liquid water changes into a gas."
@@ -216,11 +266,11 @@ class WorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, running_server(Path(directory) / "store.json") as base:
             submit = client(base)
             valid = {"role": "student", "name": "Demo Student",
-                     "email": "example@gmail.com", "password": "DemoExample!9"}
+                     "email": "student.registration@example.edu.pk", "password": "DemoExample!9"}
             for field, value in (
                 ("name", " Demo"), ("name", "Demo9"), ("name", "De"), ("name", "A" * 31),
                 ("email", " example@gmail.com"), ("email", "examplegmail.com"),
-                ("email", "example@gmail.org"), ("email", "12345678901@gmail.com"),
+                ("email", "example@-gmail.org"), ("email", "x" * 250 + "@gmail.com"),
                 ("password", " DemoExample!9"), ("password", "demoexample!9"),
                 ("password", "DemoExample!!"), ("password", "DemoExample99"),
             ):
@@ -228,6 +278,18 @@ class WorkflowTests(unittest.TestCase):
                     submit("register", valid | {field: value}, 400)
             self.assertEqual(submit("register", valid)["user"]["name"], valid["name"])
 
+
+    def test_publish_caps_total_marks(self):
+        with tempfile.TemporaryDirectory() as directory, running_server(Path(directory) / "store.json") as base:
+            teacher = client(base)
+            teacher("register", {"name": "Demo Teacher", "role": "teacher",
+                                 "email": "teacher@university.edu.pk", "password": "DemoExample!9"})
+            room = teacher("create-class", {"name": "Demo", "subject": "Science"})["id"]
+            payload = {"class_id": room, "title": "Paper", "kind": "Python", "marking": "paper",
+                       "deadline": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()}
+            teacher("publish", payload | {"prompt": "Question 1: Print a message (21 marks)"}, 400)
+            teacher("publish", payload | {"prompt": "Question 1: Print a message (20 marks)"})
+            self.assertEqual(len(teacher("workspace")["assignments"]), 1)
 
     def test_late_and_authorized_resubmission(self):
         with tempfile.TemporaryDirectory() as directory, running_server(Path(directory) / "store.json") as base:

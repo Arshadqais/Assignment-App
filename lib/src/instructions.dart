@@ -5,7 +5,7 @@ const instructionGroups = <String, Map<String, String>>{
     'Choose a portal and sign in':
         'Choose Teacher portal to manage a class or Student portal to join one. Use the same portal when you sign back in. To switch roles, sign out from the menu and choose the other portal.',
     'Create an account':
-        'Choose Create account and enter your full name and an email ending in .com with at most 20 characters. Start your 3–30 character name with a letter and leave out digits. Use 8–128 password characters with a capital letter, number and symbol. Spaces are allowed after the first character.',
+        'Choose Create account and enter your full name and a valid email address. Start your 3–30 character name with a letter and leave out digits. Use 8–128 password characters with a capital letter, number and symbol. Spaces are allowed after the first character.',
   },
   'Teacher activities': {
     'Create, edit or switch classes':
@@ -13,7 +13,7 @@ const instructionGroups = <String, Map<String, String>>{
     'Share the class code':
         'Open a class and select the Code button beside the Class menu. This copies the code you can share with students so they can join.',
     'Create an assignment or quiz':
-        'Open a class and choose New assignment or quiz. Enter a title, select Written, Quiz or a programming language, and choose a deadline. Enter each prompt in its own block, add CLO criteria and optionally enter a private reference answer. Use Add question to add up to six questions. Save a draft or review Total marks and publish.',
+        'Open a class and choose New assignment or quiz. Enter a title, select Written, Quiz or a programming language, and choose a deadline. Enter each prompt in its own block, add CLO criteria and optionally enter a private reference answer. Use Add question to add up to ten questions. Save a draft or review Total marks and publish.',
     'Attach a question or reference file':
         'Use Attach question file or Attach reference in the matching block. Choose a PDF, DOCX, text file, code file, PNG or JPEG. Scanned pages require OCR. Review the extracted text before publishing. If you already have a complete paper, turn on Use a question paper and use Check marks before publishing.',
     'Review submissions and compare answers':
@@ -27,7 +27,7 @@ const instructionGroups = <String, Map<String, String>>{
     'Check or run code':
         'For programming questions, write your code and use Check code to find diagnostics. Use Run to inspect the output when the language runner is available.',
     'Submit an assignment':
-        'Complete every answer and choose Submit assignment before the deadline. Reflection is optional. Keep the receipt shown in the confirmation.',
+        'Complete every answer and choose Submit assignment before the deadline. Written assessments allow an optional reflection. Keep the receipt shown in the confirmation.',
     'View marks and feedback':
         'Open My feedback for the selected class. After your teacher releases the grade, open the result to see the official marks and feedback.',
   },

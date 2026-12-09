@@ -1,5 +1,11 @@
 # Changelog
 
+## Sign-in and assessment update
+
+- Made Sign In the entry page with a role selector and live registration checklists. Restored academic email support.
+- Enforced 20 marks for new assignments and added separate editors for numbered coding papers.
+- Removed active tab-switch monitoring and coding reflection. Added provisional coding paste deductions with teacher override.
+
 ## Student answer controls
 
 - Removed the Attach answer file, Paste code, and Record revision controls from student forms. Updated the student instructions and browser walkthrough.

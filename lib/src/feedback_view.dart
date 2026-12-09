@@ -90,8 +90,6 @@ class _FeedbackViewState extends State<FeedbackView> {
     final criteria = rows(release?['rubric'] ?? []);
     final scores = List<int>.from(release?['scores'] as List? ?? []);
     final total = scores.fold(0, (sum, score) => sum + score);
-    final tabSwitches = release?['tab_switches'] as int? ?? 0;
-    final deduction = release?['deduction'] as int? ?? 0;
     final finalScore = release?['final_score'] as int? ?? total;
     final maximum = criteria.fold(
       0,
@@ -159,9 +157,7 @@ class _FeedbackViewState extends State<FeedbackView> {
                   ],
                 ),
                 if (release['match_percent'] != null)
-                  Text(
-                    "Rubric score: ${release['match_percent']}%",
-                  ),
+                  Text("Rubric score: ${release['match_percent']}%"),
                 if (release['source'] != null)
                   Text("Grading method: ${release['source']}"),
                 for (final (index, row) in criteria.indexed)
@@ -170,13 +166,6 @@ class _FeedbackViewState extends State<FeedbackView> {
                     contentPadding: EdgeInsets.zero,
                     title: Text(row['clo'] as String),
                     trailing: Text('${scores[index]} / ${row['points']}'),
-                  ),
-                if (deduction > 0)
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('Tab switch deduction ($tabSwitches recorded)'),
-                    trailing: Text('−$deduction'),
                   ),
               ],
             ),

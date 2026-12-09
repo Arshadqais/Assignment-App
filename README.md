@@ -31,19 +31,19 @@ docker run --rm -v "$PWD:/app" -w /app instrumentisto/flutter:3.38.9 \
 
 ## Run on macOS
 
-Install [Flutter 3.38.9](https://docs.flutter.dev/install/archive) for your Mac's processor and add its `bin` directory to your shell's `PATH`. With [Homebrew](https://brew.sh/) installed, install Python and Tesseract:
+Install [Flutter 3.38.9](https://docs.flutter.dev/install/archive) for your Mac and add its `bin` directory to PATH. Install Python 3.10 or newer. For document import and OCR, use Homebrew to install the optional tools with `brew install poppler tesseract`.
+
+For an existing checkout, use the repository folder and port 3001.
 
 ```sh
-brew install python tesseract
-git clone https://github.com/Arshadqais/Assignment-App.git
-cd Assignment-App
+cd ~/Assignment-App
+git pull --ff-only origin main
 flutter pub get --enforce-lockfile
-flutter analyze
 flutter build web --no-web-resources-cdn
-python3 server.py
+python3 server.py --port 3001
 ```
 
-Open `http://127.0.0.1:8080` in your browser and register separate teacher and student accounts. Start Docker Desktop and prepare the images below if you want to run code submissions. Fallback grading works without an OpenAI key.
+Open `http://127.0.0.1:3001` and select your role on Sign In. Use another free port if 3001 is busy. Docker Desktop and the matching runner image are needed to run code. Fallback grading works without an OpenAI key.
 
 ## Enable code runners
 
@@ -78,7 +78,7 @@ Apply five percent interest in monthly_update.
 
 ## Coding assignments with multiple questions
 
-Choose a programming language and put up to six numbered questions in one question paper. For example:
+Choose a programming language and put up to ten numbered questions in one question paper. For example:
 
 ```text
 Question 1: Print a multiplication table. marks(10)
@@ -87,7 +87,7 @@ Question 2: Print hello world. marks(5)
 
 Paste or attach one optional teacher reference and label each solution with its question number. In Python, put `# Solution 1` and `# Solution 2` on their own lines at the start of their respective solutions. Use `// Solution 1` and `// Solution 2` in C++, Java, C#, or Dart. **Check marks and reference** previews the point limits and reference matches. The teacher reference editor supports the same code suggestions and Tab acceptance as the student editor.
 
-Students use one editor and the same numbered comments. **Check code** and **Run** use the complete file. For grading, each numbered section is matched to its question and optional reference; marks and feedback are reported per question. Code before the first numbered comment can be used by the complete program, so put any code you want graded inside the relevant solution section.
+Newly published numbered coding papers give students a separate editor, code check, and run output for each question. Connected subparts stay with their parent question. Previously published combined-editor assignments retain their original format.
 
 Marks colors follow the final percentage. Scores of 90% and above use dark green, 80–89% lighter green, 70–79% gold, 60–69% amber, 50–59% orange, and below 50% red.
 
@@ -95,7 +95,7 @@ Marks colors follow the final percentage. Scores of 90% and above use dark green
 
 Deadlines are selected and displayed in the browser’s local time zone and stored in UTC. The server closes submissions when the assessment deadline passes. Older assignments with no deadline stay open.
 
-The code editor suggests language-specific completions as you type. In Python, type `p` for `print()` or `f` for `for`, then click a suggestion or press Tab to accept the first one. A close typo such as `pritn` offers **Auto-correct: print()** when it has a single matching correction. Corrections apply when you accept them. Supported browser paste events in written, quiz, and code answer editors add to the activity count. The submission records a paste excerpt when it can locate the sample uniquely in the final answer. Paste events do not deduct marks.
+The code editor suggests language-specific completions as you type. In Python, type `p` for `print()` or `f` for `for`, then click a suggestion or press Tab to accept the first one. A close typo such as `pritn` offers **Auto-correct: print()** when it has a single matching correction. Corrections apply when you accept them. Supported browser paste events in written, quiz, and code answer editors add to the activity count. The submission records a paste excerpt when it can locate the sample uniquely in the final answer. For coding answers, matched browser paste evidence can zero the affected provisional question score. Teachers can override it during review. Set `ASSIGNMENT_ZERO_PASTED_CODE=0` to disable the provisional policy.
 
 ## Review and reports
 
@@ -107,14 +107,14 @@ The Flutter frontend has 25 Dart files under `lib/`. `lib/main.dart` starts the 
 
 ## Tab-switch activity
 
-While an assignment is open, the browser records when its page becomes hidden. Teachers can use the recorded count as context. New releases have no automatic tab-switch deduction. Existing released scores are preserved.
+The assessment page no longer monitors tab switches. Previously released final scores are preserved.
 
 ## Demonstrate the workflow
 
 1. Open **Teacher portal**, create an account, and choose **Create class** on the dashboard. Enter the class name and subject. The signed-in teacher owns the class. Open the class to copy its join code.
 2. Open the class and select **New assignment or quiz**. Choose Written, Quiz (short answer), or a programming language. Type the question paper or attach a file, add an optional reference solution, and set a deadline. Each assessment lives inside the selected class.
 3. Sign out, open **Student portal**, and create a student account. Select **Join class** and enter the teacher's code. Repeat with another class code to join another class using the same account. See all joined classes with their subjects, teachers, and next deadlines on the dashboard. Open a class or switch classes using the **Class** menu.
-4. Open an assignment. For written work, type an answer. For coding work, enter the source, check it, and run it. Add an optional reflection and submit. Save the receipt shown after submission.
+4. Open an assignment. For written work, type an answer. For coding work, enter the source, check it, and run it. Written assignments allow an optional reflection. Submit before the deadline. Save the receipt shown after submission.
 5. Sign back in as the teacher. Open **Submission reports**, inspect the answer and automatic estimate, then choose **Review and release**. Enter criterion marks and feedback.
 6. Sign in as the student and open **My feedback** for the selected class to check your submission status, receipt, and released marks.
 7. Submit similar answers from multiple accounts for the same assessment. In the teacher’s **Submission reports**, select a submission and open **Compare submissions** in **Peer similarity review**. The list includes all other students’ submissions for that assignment, sorted by highest overlap. Choose **Compare** to view the two answers question by question. Teal marks the selected pair’s overlap, red marks known error lines, and amber marks recorded pastes.

@@ -13,7 +13,7 @@ class _StudioState extends State<Studio> {
   static const instructionsSeenKey = 'assignment-studio:instructions-seen';
   Json? user;
   Json? data;
-  String? portal;
+  String portal = 'student';
   String? classroom;
   String? selected;
   String? error;
@@ -81,7 +81,8 @@ class _StudioState extends State<Studio> {
       request++;
       setState(() {
         user = data = null;
-        portal = classroom = selected = error = null;
+        classroom = selected = error = null;
+        portal = 'student';
         report = null;
         tab = -1;
         busy = false;
@@ -209,91 +210,6 @@ class _StudioState extends State<Studio> {
     }
   }
 
-  Widget portalTile(String role, IconData icon, String description) {
-    final student = role == 'student';
-    return Card(
-      margin: EdgeInsets.zero,
-      color: student ? const Color(0xffedf6ff) : Colors.white,
-      elevation: 3,
-      shadowColor: const Color(0x44213954),
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        side: const BorderSide(color: stroke),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Semantics(
-        button: true,
-        child: InkWell(
-          onTap: () => setState(() => portal = role),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 212),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: const Color(0xffdceafc),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Icon(icon, color: accent, size: 30),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    student ? 'Student portal' : 'Teacher portal',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 19,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(description, textAlign: TextAlign.center),
-                  const SizedBox(height: 8),
-                  const Icon(Icons.arrow_forward, color: accent, size: 19),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget portalChoices() {
-    final student = portalTile(
-      'student',
-      Icons.person_outline,
-      'View assignments, submit work, and check feedback.',
-    );
-    final teacher = portalTile(
-      'teacher',
-      Icons.groups_outlined,
-      'Create classes and assignments, then review submissions.',
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) => constraints.maxWidth < 460
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [student, const SizedBox(height: 14), teacher],
-            )
-          : IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: student),
-                  const SizedBox(width: 14),
-                  Expanded(child: teacher),
-                ],
-              ),
-            ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final classes = rows(data?['classes'] ?? []);
@@ -369,15 +285,11 @@ class _StudioState extends State<Studio> {
         flexibleSpace: const DecoratedBox(
           decoration: BoxDecoration(gradient: headerGradient),
         ),
-        leading:
-            report != null ||
-                selected != null ||
-                (user == null && portal != null)
+        leading: report != null || selected != null
             ? BackButton(
                 onPressed: () => setState(() {
                   report = null;
                   selected = null;
-                  if (user == null) portal = null;
                 }),
               )
             : user != null
@@ -439,7 +351,9 @@ class _StudioState extends State<Studio> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (error != null) Panel(child: Text(error!)),
-                          if (showInstructionsPrompt && selected == null) ...[
+                          if (user != null &&
+                              showInstructionsPrompt &&
+                              selected == null) ...[
                             Panel(
                               child: Wrap(
                                 spacing: 12,
@@ -462,21 +376,12 @@ class _StudioState extends State<Studio> {
                             const SizedBox(height: 12),
                           ],
                           if (user == null) ...[
-                            if (portal == null) ...[
-                              const StudioBanner(
-                                heading: 'Welcome to\nAssignment Studio',
-                                caption:
-                                    'A classroom assessment platform\nfor programming and written tasks.',
-                                welcome: true,
-                              ),
-                              const SizedBox(height: 12),
-                              portalChoices(),
-                            ] else
-                              AuthForm(
-                                key: ValueKey(portal),
-                                role: portal!,
-                                onSignedIn: signedIn,
-                              ),
+                            AuthForm(
+                              role: portal,
+                              onRoleChanged: (role) =>
+                                  setState(() => portal = role),
+                              onSignedIn: signedIn,
+                            ),
                           ] else if (report != null)
                             PortalReportView(
                               report: report!,

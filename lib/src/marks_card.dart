@@ -69,9 +69,6 @@ class MarksCard extends StatelessWidget {
                                   "${scores[index]} / ${row['points']}",
                                 ),
                               ),
-                            if (grade['deduction'] case final int deduction
-                                when deduction > 0)
-                              Text('Tab switch deduction · −$deduction marks'),
                             MarksDetails(
                               details: details,
                               showCoverage:
@@ -104,7 +101,7 @@ class MarksCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           if (grade['match_percent'] case final num match)
-            Text('Rubric score before deductions: $match%'),
+            Text('Rubric score: $match%'),
           if (grade['reference_coverage_percent'] case final num coverage)
             Text('Teacher solution term coverage: $coverage%'),
           if (grade['feedback'] case final String feedback) ...[

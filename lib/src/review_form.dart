@@ -144,7 +144,6 @@ class _SubmissionReportState extends State<SubmissionReport>
     final draft = submission['draft'] as Json;
 
     final peer = draft['similarity'] as Json?;
-    final tabSwitches = submission['tab_switches'] as int? ?? 0;
     final released = submission['released'] as Json?;
     final findings = rows(draft['findings'] ?? []);
     final matchPercent = released?['match_percent'];
@@ -233,24 +232,13 @@ class _SubmissionReportState extends State<SubmissionReport>
                   ),
               ],
             ),
-          if (matchPercent != null)
-            Text('Rubric score: $matchPercent%'),
+          if (matchPercent != null) Text('Rubric score: $matchPercent%'),
           if (released == null)
             Text(submission['grading_status'] as String? ?? 'Awaiting review'),
           Text(
             'Submitted: ${submissionTimeLabel(context, submission['time'])}',
           ),
           Text('Time taken: ${elapsedLabel(submission['elapsed_seconds'])}'),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.visibility_off_outlined, color: accent),
-            title: Text('Recorded tab switches: $tabSwitches'),
-            subtitle: Text(
-              released?['final_score'] == null
-                  ? 'Tab switches are recorded for context.'
-                  : 'Deduction: ${released!['deduction']} · Final marks: ${released['final_score']}',
-            ),
-          ),
           if (codeLanguages.contains(assignment['kind']))
             Text(
               'Recorded answer pastes: ${submission['paste_count'] ?? 0}',

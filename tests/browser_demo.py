@@ -41,21 +41,29 @@ def run():
         })
         teacher("publish", {
             "class_id": room, "title": "Python exercise", "kind": "Python",
-            "marking": "blocks", "deadline": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
-            "questions": [{"prompt": "Print a message.", "points": 5}],
+            "marking": "paper", "deadline": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+            "prompt": "Question 1: Print a message (5 marks)\nQuestion 2: Print two messages (5 marks)",
         })
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 executable_path=os.getenv("CHROMIUM_PATH", "/usr/bin/chromium"),
             )
             origin = base.removesuffix("/api/")
+            guest = browser.new_page()
+            guest.goto(origin)
+            guest.locator("flt-semantics-placeholder").dispatch_event("click")
+            expect(guest.get_by_role("textbox", name="Email address")).to_be_visible()
+            expect(guest.get_by_role("textbox", name="Password")).to_be_visible()
+            expect(guest.get_by_role("button", name="Sign in", exact=True)).to_be_visible()
+            guest.close()
             learner = browser.new_page(viewport={"width": 1400, "height": 1000})
             learner.set_default_timeout(12000)
             sign_in(learner, origin, "student")
             learner.get_by_role("button", name="Assignments", exact=False).last.click()
             learner.get_by_role("button", name="Python exercise", exact=False).last.click()
-            expect(learner.get_by_role("button", name="Check code")).to_be_visible()
-            expect(learner.get_by_role("button", name="Run Python")).to_be_visible()
+            expect(learner.get_by_role("button", name="Check code")).to_have_count(2)
+            expect(learner.get_by_role("button", name="Run Python")).to_have_count(2)
+            expect(learner.get_by_role("textbox", name="Reflection (optional)")).to_have_count(0)
             for label in ("Attach answer file", "Paste code", "Record revision"):
                 expect(learner.get_by_role("button", name=label)).to_have_count(0)
             learner.reload()

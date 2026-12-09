@@ -385,30 +385,43 @@ class _PublishFormState extends State<PublishForm>
         ),
       );
 
+  int get questionTotal =>
+      questionDrafts.fold(0, (sum, question) => sum + question.points);
+
+  Widget marksSummary(int total) => Text(
+    total > 20
+        ? 'Total assignment marks cannot exceed 20.'
+        : 'Total marks: $total / 20 · ${20 - total} remaining',
+    style: TextStyle(
+      color: total > 20 ? Theme.of(context).colorScheme.error : null,
+      fontWeight: FontWeight.bold,
+    ),
+  );
+
   Future<void> publish() => run(() async {
     final due = deadline;
     if (due == null) throw Exception('Choose a deadline date and time.');
     if (!usePaper) {
+      if (questionTotal > 20)
+        throw Exception('Total assignment marks cannot exceed 20.');
       for (final (index, question) in questionDrafts.indexed) {
         if (question.prompt.text.trim().isEmpty) {
           throw Exception('Enter the prompt for Question ${index + 1}.');
         }
         final points = question.points;
-        if (points < 1 || points > 1000) {
-          throw Exception(
-            'Enter 1–1000 total marks for Question ${index + 1}.',
-          );
+        if (points < 1 || points > 20) {
+          throw Exception('Enter 1–20 total marks for Question ${index + 1}.');
         }
         for (final row in question.criteria) {
           final marks = row.points;
           if (marks == null ||
               marks < 1 ||
-              marks > 100 ||
+              marks > 20 ||
               row.clo.text.trim().isEmpty ||
               row.description.text.trim().isEmpty ||
               row.evidence.text.trim().isEmpty) {
             throw Exception(
-              'Complete each CLO criterion and enter 1–100 marks in Question ${index + 1}.',
+              'Complete each CLO criterion and enter 1–20 marks in Question ${index + 1}.',
             );
           }
         }
@@ -557,16 +570,13 @@ class _PublishFormState extends State<PublishForm>
         children: [
           FilledButton.icon(
             style: toolStyle,
-            onPressed: pending || questionDrafts.length >= 6
+            onPressed: pending || questionDrafts.length >= 10
                 ? null
                 : () => setState(() => questionDrafts.add(_QuestionDraft())),
             icon: const Icon(Icons.add),
             label: const Text('Add question'),
           ),
-          Text(
-            'Total marks: ${questionDrafts.fold<int>(0, (sum, question) => sum + question.points)}',
-            style: const TextStyle(fontWeight: FontWeight.bold),
-          ),
+          marksSummary(questionTotal),
         ],
       ),
     ],
@@ -676,7 +686,7 @@ class _PublishFormState extends State<PublishForm>
                   spacing: 8,
                   runSpacing: 6,
                   children: [
-                    Chip(label: Text("Total: ${result['total']} marks")),
+                    marksSummary(result['total'] as int),
                     for (final part in rows(result['parts']))
                       Chip(label: Text("${part['label']} · ${part['points']}")),
                     for (final number in result['reference_matches'] as List)
@@ -789,7 +799,13 @@ class _PublishFormState extends State<PublishForm>
                     vertical: 14,
                   ),
                 ),
-                onPressed: pending ? null : publish,
+                onPressed:
+                    pending ||
+                        (usePaper
+                            ? (marks?['total'] as int? ?? 0) > 20
+                            : questionTotal > 20)
+                    ? null
+                    : publish,
                 child: Text(
                   kind == 'Quiz' ? 'Publish quiz' : 'Publish assignment',
                 ),
