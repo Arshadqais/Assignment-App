@@ -10,6 +10,7 @@ class Studio extends StatefulWidget {
 
 /// Tracks the signed-in user, active class, and selected assessment or report.
 class _StudioState extends State<Studio> {
+  static const instructionsSeenKey = 'assignment-studio:instructions-seen';
   Json? user;
   Json? data;
   String? portal;
@@ -20,6 +21,7 @@ class _StudioState extends State<Studio> {
   int tab = -1;
   bool restoring = true;
   bool busy = false;
+  bool showInstructionsPrompt = true;
   int request = 0;
 
   bool get teacher => user?['role'] == 'teacher';
@@ -27,7 +29,28 @@ class _StudioState extends State<Studio> {
   @override
   void initState() {
     super.initState();
+    try {
+      showInstructionsPrompt =
+          web.window.localStorage.getItem(instructionsSeenKey) != 'true';
+    } on Object {
+      // The welcome option is still available if browser storage is blocked.
+    }
     restore();
+  }
+
+  void dismissInstructionsPrompt() {
+    if (!showInstructionsPrompt) return;
+    setState(() => showInstructionsPrompt = false);
+    try {
+      web.window.localStorage.setItem(instructionsSeenKey, 'true');
+    } on Object {
+      // Keep the prompt dismissed for this session.
+    }
+  }
+
+  void openInstructions() {
+    dismissInstructionsPrompt();
+    showStudioInstructions(context, user?['role'] as String? ?? portal);
   }
 
   Future<void> restore() async {
@@ -322,6 +345,11 @@ class _StudioState extends State<Studio> {
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Instructions',
+            onPressed: openInstructions,
+            icon: const Icon(Icons.help_outline),
+          ),
           if (user != null && (selected != null || report != null))
             const DrawerButton(),
         ],
@@ -368,6 +396,28 @@ class _StudioState extends State<Studio> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (error != null) Panel(child: Text(error!)),
+                          if (showInstructionsPrompt && selected == null) ...[
+                            Panel(
+                              child: Wrap(
+                                spacing: 12,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  const Text('New to Assignment Studio?'),
+                                  FilledButton.tonalIcon(
+                                    onPressed: openInstructions,
+                                    icon: const Icon(Icons.menu_book_outlined),
+                                    label: const Text('View instructions'),
+                                  ),
+                                  TextButton(
+                                    onPressed: dismissInstructionsPrompt,
+                                    child: const Text('Not now'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
                           if (user == null) ...[
                             if (portal == null) ...[
                               const StudioBanner(

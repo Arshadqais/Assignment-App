@@ -94,7 +94,19 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
                       }),
               ),
               const SizedBox(height: 16),
-              if (register) field('Full name', name),
+              if (register) ...[
+                TextField(
+                  controller: name,
+                  textCapitalization: TextCapitalization.words,
+                  autofillHints: const [AutofillHints.name],
+                  decoration: const InputDecoration(
+                    labelText: 'Full name',
+                    helperText: '2–15 characters, with at least two letters',
+                    helperMaxLines: 2,
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               TextField(
                 controller: email,
                 keyboardType: TextInputType.emailAddress,
@@ -110,7 +122,10 @@ class _AuthFormState extends State<AuthForm> with RequestState<AuthForm> {
                 ],
                 decoration: InputDecoration(
                   labelText: 'Password',
-                  helperText: register ? 'At least 8 characters' : null,
+                  helperText: register
+                      ? '8–15 characters, a symbol such as ! or @, and no leading spaces'
+                      : null,
+                  helperMaxLines: 2,
                 ),
                 onSubmitted: pending ? null : (_) => submit(),
               ),

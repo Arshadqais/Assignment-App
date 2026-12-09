@@ -13,6 +13,30 @@ class PublishForm extends StatefulWidget {
   State<PublishForm> createState() => _PublishFormState();
 }
 
+class _QuestionDraft {
+  final prompt = TextEditingController();
+  final reference = TextEditingController();
+  final marks = TextEditingController();
+  final referenceFocus = FocusNode();
+  String? promptFile;
+  String? referenceFile;
+
+  int? get points => int.tryParse(marks.text.trim());
+
+  Json get payload => {
+    'prompt': prompt.text,
+    'reference': reference.text,
+    'points': points,
+  };
+
+  void dispose() {
+    prompt.dispose();
+    reference.dispose();
+    marks.dispose();
+    referenceFocus.dispose();
+  }
+}
+
 /// Manages question and reference fields and submits the assessment to the server.
 class _PublishFormState extends State<PublishForm>
     with RequestState<PublishForm> {
@@ -24,6 +48,8 @@ class _PublishFormState extends State<PublishForm>
   String? referenceFile;
   Json? marks;
   Json? checkedPaper;
+  final questionDrafts = [_QuestionDraft()];
+  bool usePaper = false;
 
   bool get coding => codeLanguages.contains(kind);
 
@@ -50,19 +76,15 @@ class _PublishFormState extends State<PublishForm>
   String kind = 'Written';
   DateTime? deadline;
 
-  void pickAttachment({required bool isReference}) {
-    final picker = web.HTMLInputElement()
-      ..type = 'file'
-      ..accept = '.pdf,.docx,.txt,.md,.py,.cpp,.java,.cs,.dart,.png,.jpg,.jpeg';
-    picker.onChange.first.then((_) {
-      final file = picker.files?.item(0);
-      if (file == null || !mounted || pending) return;
+  void pickAttachment({required bool isReference, _QuestionDraft? question}) {
+    pickTextAttachment((file) {
+      if (!mounted || pending ||
+          (question != null && !questionDrafts.contains(question))) return;
       run(() async {
-        if (file.size > 5 * 1024 * 1024) {
-          throw Exception('Attachments must be 5 MB or smaller.');
-        }
-        final controller = isReference ? reference : prompt;
-        final bytes = (await file.arrayBuffer().toDart).toDart.asUint8List();
+        final controller = isReference
+            ? question?.reference ?? reference
+            : question?.prompt ?? prompt;
+        final bytes = await readAttachmentBytes(file);
         final response = await api('paper-text', {
           'filename': file.name,
           'file': base64Encode(bytes),
@@ -72,7 +94,13 @@ class _PublishFormState extends State<PublishForm>
         final edited = controller.text;
         controller.text = edited.trim().isEmpty ? text : '$edited\n\n$text';
         setState(() {
-          if (isReference) {
+          if (question != null) {
+            if (isReference) {
+              question.referenceFile = file.name;
+            } else {
+              question.promptFile = file.name;
+            }
+          } else if (isReference) {
             referenceFile = file.name;
           } else {
             promptFile = file.name;
@@ -80,7 +108,6 @@ class _PublishFormState extends State<PublishForm>
         });
       });
     });
-    picker.click();
   }
 
   static const navy = Color(0xff092957);
@@ -94,11 +121,15 @@ class _PublishFormState extends State<PublishForm>
     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
   );
 
-  Widget attachmentButton({bool isReference = false}) => FilledButton.icon(
+  Widget attachmentButton({bool isReference = false, _QuestionDraft? question}) => FilledButton.icon(
     style: toolStyle,
-    onPressed: pending ? null : () => pickAttachment(isReference: isReference),
+    onPressed: pending
+        ? null
+        : () => pickAttachment(isReference: isReference, question: question),
     icon: const Icon(Icons.attach_file),
-    label: Text(isReference ? 'Attach reference' : 'Attach question paper'),
+    label: Text(isReference
+        ? 'Attach reference'
+        : question == null ? 'Attach question paper' : 'Attach question file'),
   );
 
   Widget attachmentName(String filename) => Padding(
@@ -133,6 +164,9 @@ class _PublishFormState extends State<PublishForm>
     prompt.dispose();
     reference.dispose();
     referenceFocus.dispose();
+    for (final question in questionDrafts) {
+      question.dispose();
+    }
     super.dispose();
   }
 
@@ -186,15 +220,103 @@ class _PublishFormState extends State<PublishForm>
   Future<void> publish() => run(() async {
     final due = deadline;
     if (due == null) throw Exception('Choose a deadline date and time.');
+    if (!usePaper) {
+      for (final (index, question) in questionDrafts.indexed) {
+        if (question.prompt.text.trim().isEmpty) {
+          throw Exception('Enter the prompt for Question ${index + 1}.');
+        }
+        final points = question.points;
+        if (points == null || points < 1 || points > 1000) {
+          throw Exception('Enter 1–1000 marks for Question ${index + 1}.');
+        }
+      }
+    }
     await api('publish', {
       'class_id': widget.classroom,
       'title': name.text,
-      ...paper,
-      'marking': 'paper',
+      if (usePaper) ...paper,
+      'kind': kind,
+      'marking': usePaper ? 'paper' : 'blocks',
+      if (!usePaper) 'questions': [
+        for (final question in questionDrafts) question.payload,
+      ],
       'deadline': due.toUtc().toIso8601String(),
     });
     if (mounted) await widget.onSaved();
   });
+
+  Widget questionBlocks() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final (index, question) in questionDrafts.indexed)
+        Padding(
+          key: ObjectKey(question),
+          padding: const EdgeInsets.only(bottom: 12),
+          child: section('Question ${index + 1}', Icons.description_outlined, [
+            field('Question prompt', question.prompt, lines: 4),
+            attachmentButton(question: question),
+            if (question.promptFile case final filename?) attachmentName(filename),
+            const SizedBox(height: 12),
+            TextField(
+              controller: question.marks,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                labelText: 'Marks',
+                helperText: '1–1000',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            if (coding)
+              CodeEditor(
+                language: kind,
+                controller: question.reference,
+                editorFocus: question.referenceFocus,
+                label: 'Reference solution (optional)',
+              )
+            else
+              field('Reference answer (optional)', question.reference, lines: 4),
+            attachmentButton(isReference: true, question: question),
+            if (question.referenceFile case final filename?) attachmentName(filename),
+            if (questionDrafts.length > 1)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: pending ? null : () {
+                    setState(() => questionDrafts.removeAt(index));
+                    WidgetsBinding.instance.addPostFrameCallback(
+                      (_) => question.dispose(),
+                    );
+                  },
+                  icon: const Icon(Icons.delete_outline),
+                  label: Text('Remove question ${index + 1}'),
+                ),
+              ),
+          ]),
+        ),
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 8,
+        children: [
+          FilledButton.icon(
+            style: toolStyle,
+            onPressed: pending || questionDrafts.length >= 6
+                ? null
+                : () => setState(() => questionDrafts.add(_QuestionDraft())),
+            icon: const Icon(Icons.add),
+            label: const Text('Add question'),
+          ),
+          Text(
+            'Total marks: ${questionDrafts.fold<int>(0, (sum, question) => sum + (question.points ?? 0))}',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ],
+      ),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) => Panel(
@@ -341,7 +463,17 @@ class _PublishFormState extends State<PublishForm>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             title(kind == 'Quiz' ? 'Create quiz' : 'Create assignment'),
-            if (wide)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Use a question paper'),
+              value: usePaper,
+              onChanged: pending ? null : (value) => setState(() => usePaper = value),
+            ),
+            if (!usePaper) ...[
+              details,
+              const SizedBox(height: 12),
+              questionBlocks(),
+            ] else if (wide)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

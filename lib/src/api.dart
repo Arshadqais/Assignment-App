@@ -19,3 +19,21 @@ Future<Json> api(String route, [Json? body]) async {
 }
 
 List<Json> rows(Object? value) => List<Json>.from(value as List);
+
+void pickTextAttachment(void Function(web.File) onSelected) {
+  final picker = web.HTMLInputElement()
+    ..type = 'file'
+    ..accept = '.pdf,.docx,.txt,.md,.py,.cpp,.java,.cs,.dart,.png,.jpg,.jpeg';
+  picker.onChange.first.then((_) {
+    final file = picker.files?.item(0);
+    if (file != null) onSelected(file);
+  });
+  picker.click();
+}
+
+Future<Uint8List> readAttachmentBytes(web.File file) async {
+  if (file.size == 0 || file.size > 5 * 1024 * 1024) {
+    throw Exception('Choose a nonempty attachment up to 5 MB.');
+  }
+  return (await file.arrayBuffer().toDart).toDart.asUint8List();
+}

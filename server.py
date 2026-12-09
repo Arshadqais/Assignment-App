@@ -11,10 +11,12 @@ import os
 import re
 import secrets
 import shutil
+import string
 import subprocess
 import threading
 import time
 import tempfile
+import unicodedata
 import urllib.request
 from datetime import date, datetime, timezone
 from functools import partial
@@ -784,6 +786,23 @@ def assessment_question(data):
 
 def assessment_questions(data, kind):
     questions = data.get("questions")
+    if data.get("marking") == "blocks":
+        if not isinstance(questions, list) or not 1 <= len(questions) <= 6:
+            raise ValueError("Add between 1 and 6 questions.")
+        blocks = []
+        for question in questions:
+            if not isinstance(question, dict):
+                raise ValueError("Enter a prompt and marks for each question.")
+            prompt = required(question, "prompt", MAX_PAPER_TEXT)
+            points = question.get("points")
+            if type(points) is not int or not 1 <= points <= 1000:
+                raise ValueError("Enter between 1 and 1000 marks for each question.")
+            blocks.append({
+                "prompt": prompt,
+                "reference": paper_reference(question).rstrip(),
+                "rubric": [{"clo": "Whole question", "points": points, "steps": prompt}],
+            })
+        return combined_assessment(blocks) | {"question_blocks": True}
     if questions is None:
         if kind not in RUNNERS or data.get("marking") != "paper":
             return assessment_question(data)
@@ -815,7 +834,11 @@ def combined_assessment(questions):
 def student_assignment(assignment):
     return {key: assignment[key] for key in ("id", "title", "kind", "prompt", "rubric", "class_id")} | {
         "rubric": [{key: row[key] for key in ("clo", "points")} for row in assignment["rubric"]],
-        "questions": [{"prompt": question["prompt"]} for question in assignment.get("questions", [])],
+        "questions": [
+            {"prompt": question["prompt"], "points": sum(row["points"] for row in question["rubric"])}
+            for question in assignment.get("questions", [])
+        ],
+        "question_blocks": assignment.get("question_blocks", False),
         "deadline": assignment.get("deadline"),
         "published_at": assignment.get("published_at"),
     }
@@ -877,11 +900,23 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == "/api/register":
             if user:
                 raise ValueError("An account already uses this email in this portal.")
-            if len(password) < 8:
-                raise ValueError("Use at least 8 characters for your password.")
+            name = required(data, "name", 15)
+            name_parts = re.split(r"[ '’-]+", name)
+            if sum(char.isalpha() for char in name) < 2 or any(
+                not part or not part[0].isalpha() or any(
+                    not char.isalpha() and not unicodedata.category(char).startswith("M")
+                    for char in part
+                )
+                for part in name_parts
+            ):
+                raise ValueError("Use at least two letters in your name. Spaces, hyphens and apostrophes are allowed between letters.")
+            if not 8 <= len(password) <= 15 or not any(char in string.punctuation for char in password):
+                raise ValueError("Use 8 to 15 characters and include a symbol such as ! or @ in your password.")
+            if password[0].isspace():
+                raise ValueError("Start your password with a character other than whitespace.")
             salt = secrets.token_hex(16)
             user = {
-                "id": uuid4().hex, "name": required(data, "name", 120), "email": email,
+                "id": uuid4().hex, "name": name, "email": email,
                 "role": role, "salt": salt, "password": password_hash(password, salt),
             }
             store["users"].append(user)
@@ -1065,6 +1100,15 @@ class Handler(SimpleHTTPRequestHandler):
             user = self.current_user(store)
         if not user:
             raise PermissionError("Please sign in.")
+        if self.path == "/api/answer-text":
+            if user["role"] != "student":
+                raise PermissionError("This action requires a student account.")
+            assignment = student_assessment(store, user, data.get("assignment"))
+            require_open(assignment, datetime.now(timezone.utc))
+            text = read_paper(data)
+            if len(text) > MAX_QUESTION_SOURCE:
+                raise ValueError(f"An answer can contain up to {MAX_QUESTION_SOURCE:,} characters.")
+            return {"text": text}
         if self.path in ("/api/ocr", "/api/run", "/api/check", "/api/submit", "/api/join-class", "/api/start-assessment"):
             if user["role"] != "student":
                 raise PermissionError("This action requires a student account.")
@@ -1177,7 +1221,7 @@ class Handler(SimpleHTTPRequestHandler):
             raise ValueError("Invalid answer paste count.")
         questions = assignment.get("questions")
         parts = []
-        if questions and "answer" in data:
+        if questions and not assignment.get("question_blocks") and "answer" in data:
             answer = required(data, "answer", len(questions) * MAX_QUESTION_SOURCE, preserve=True)
             sections = source_sections(answer, assignment["kind"])
             validate_sections(sections, len(questions))
@@ -1197,7 +1241,7 @@ class Handler(SimpleHTTPRequestHandler):
                 raise ValueError("Submit an answer for every question.")
             total_samples = 0
             for response in responses:
-                source = required(response, "answer", preserve=True)
+                source = required(response, "answer", MAX_QUESTION_SOURCE, preserve=True)
                 samples = response.get("paste_samples", [])
                 locations = paste_locations(source, samples, paste_count)
                 total_samples += len(samples)
@@ -1219,7 +1263,9 @@ class Handler(SimpleHTTPRequestHandler):
         }
         if parts:
             submission["questions"] = parts
-            grade = grade_questions(assignment, parts, check_syntax="answer" not in data)
+            grade = grade_questions(
+                assignment, parts, check_syntax=assignment.get("question_blocks", False) or "answer" not in data,
+            )
         else:
             grade = auto_grade(assignment, submission)
         submission["draft"] = grade

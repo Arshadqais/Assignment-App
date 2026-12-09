@@ -11,6 +11,7 @@ import 'package:web/web.dart' as web;
 part 'src/api.dart';
 part 'src/theme.dart';
 part 'src/studio.dart';
+part 'src/instructions.dart';
 part 'src/assessment_tile.dart';
 part 'src/status_pill.dart';
 part 'src/studio_banner.dart';
