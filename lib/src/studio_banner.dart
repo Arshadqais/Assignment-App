@@ -7,13 +7,16 @@ class StudioBanner extends StatelessWidget {
     required this.heading,
     required this.caption,
     this.welcome = false,
+    this.compactGreeting = false,
   });
   final String heading;
   final String caption;
   final bool welcome;
+  final bool compactGreeting;
 
   @override
   Widget build(BuildContext context) {
+    final centered = welcome || compactGreeting;
     final banner = ClipRRect(
       borderRadius: BorderRadius.circular(14),
       child: Stack(
@@ -22,10 +25,10 @@ class StudioBanner extends StatelessWidget {
           Padding(
             padding: EdgeInsets.symmetric(
               horizontal: 22,
-              vertical: welcome ? 34 : 20,
+              vertical: welcome ? 34 : (compactGreeting ? 26 : 20),
             ),
             child: Column(
-              crossAxisAlignment: welcome
+              crossAxisAlignment: centered
                   ? CrossAxisAlignment.center
                   : CrossAxisAlignment.start,
               children: [
@@ -33,7 +36,7 @@ class StudioBanner extends StatelessWidget {
                   width: double.infinity,
                   child: Text(
                     heading,
-                    textAlign: welcome ? TextAlign.center : TextAlign.start,
+                    textAlign: centered ? TextAlign.center : TextAlign.start,
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: welcome ? 34 : 24,
@@ -45,7 +48,7 @@ class StudioBanner extends StatelessWidget {
                 const SizedBox(height: 8),
                 Text(
                   caption,
-                  textAlign: welcome ? TextAlign.center : TextAlign.start,
+                  textAlign: centered ? TextAlign.center : TextAlign.start,
                   style: const TextStyle(color: Colors.white, fontSize: 15),
                 ),
               ],
@@ -54,6 +57,14 @@ class StudioBanner extends StatelessWidget {
         ],
       ),
     );
+    if (compactGreeting) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 580),
+          child: banner,
+        ),
+      );
+    }
     if (!welcome || MediaQuery.disableAnimationsOf(context)) return banner;
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),

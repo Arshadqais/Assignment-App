@@ -52,32 +52,36 @@ Widget title(String text) => Padding(
 );
 
 /// Gives headings placed over the campus photo a solid, readable surface.
-Widget portalHeading(String text, IconData icon) => Container(
-  width: double.infinity,
-  margin: const EdgeInsets.only(bottom: 8),
-  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-  decoration: BoxDecoration(
-    color: const Color(0xff092957),
-    borderRadius: BorderRadius.circular(12),
-  ),
-  child: Row(
-    children: [
-      Icon(icon, color: Colors.white, size: 22),
-      const SizedBox(width: 12),
-      Expanded(
-        child: Semantics(
-          header: true,
-          child: Text(
-            text,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
+Widget portalHeading(String text, IconData icon) => Align(
+  alignment: Alignment.centerLeft,
+  child: Container(
+    constraints: const BoxConstraints(maxWidth: 340),
+    width: double.infinity,
+    margin: const EdgeInsets.only(bottom: 8),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+    decoration: BoxDecoration(
+      color: const Color(0xff092957),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Row(
+      children: [
+        Icon(icon, color: Colors.white, size: 22),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Semantics(
+            header: true,
+            child: Text(
+              text,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ),
-      ),
-    ],
+      ],
+    ),
   ),
 );
 

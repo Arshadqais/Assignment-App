@@ -393,6 +393,7 @@ class _StudioState extends State<Studio> {
                           else ...[
                             if (selected == null) ...[
                               StudioBanner(
+                                compactGreeting: true,
                                 heading: 'Hi, ${user!['name']}',
                                 caption: tab == -1 || currentClass == null
                                     ? (teacher
